@@ -2,6 +2,10 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "Public/winget/Archive.h"
+#include "Public/AppInstallerProgress.h"
+#include <AppInstallerStrings.h>
+#include <charconv>
+#include <cstddef>
 
 // TODO: Move include statement to pch.h and resolve build errors
 #pragma warning( push )
@@ -49,7 +53,319 @@ namespace AppInstaller::Archive
         return S_OK;
     }
 
+    namespace
+    {
+        using namespace std::string_view_literals;
+
+        // bsdtar escapes control characters and literal backslashes in its listing. Reject
+        // escapes rather than guessing how an installed version encodes a Windows path.
+        bool IsSafeTarPath(std::string_view path, bool directory)
+        {
+            if (path.empty() || path.size() > PURE_PATH_MAX || path.front() == '/' ||
+                path.find_first_of("\\:*?\"<>|") != path.npos ||
+                path.find(" link to ") != path.npos || path.find(" -> ") != path.npos ||
+                std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 0x20 || c > 0x7e; }))
+            {
+                return false;
+            }
+
+            // A directory entry for the archive root is common when archiving `.`.
+            if (directory && (path == "." || path == "./"))
+            {
+                return true;
+            }
+            while (path.substr(0, 2) == "./")
+            {
+                path.remove_prefix(2);
+            }
+            if (directory && !path.empty() && path.back() == '/')
+            {
+                path.remove_suffix(1);
+            }
+
+            for (;;)
+            {
+                const auto slash = path.find('/');
+                const auto part = path.substr(0, slash);
+                if (part.empty() || part.size() > PURE_PATH_COMPONENT_MAX || part.front() == ' ' ||
+                    part.back() == ' ' || part.back() == '.')
+                {
+                    return false;
+                }
+
+                // Device names are reserved even when followed by an extension.
+                auto stem = part.substr(0, part.find('.'));
+                while (!stem.empty() && stem.back() == ' ')
+                {
+                    stem.remove_suffix(1);
+                }
+                const auto lower = Utility::ToLower(stem);
+                if (lower == "con" || lower == "prn" || lower == "aux" || lower == "nul" ||
+                    lower == "conin$" || lower == "conout$" || lower == "clock$" ||
+                    (lower.size() == 4 && (lower.compare(0, 3, "com") == 0 || lower.compare(0, 3, "lpt") == 0) &&
+                        lower.back() >= '0' && lower.back() <= '9'))
+                {
+                    return false;
+                }
+                if (slash == path.npos)
+                {
+                    return true;
+                }
+                path.remove_prefix(slash + 1);
+            }
+        }
+
+        class TarListing
+        {
+        public:
+            bool Read(std::string_view output)
+            {
+                while (!output.empty())
+                {
+                    const auto newline = output.find('\n');
+                    const auto fragment = output.substr(0, newline);
+                    if (m_line.size() + fragment.size() > PURE_PATH_MAX + 256)
+                    {
+                        return false;
+                    }
+                    m_line.append(fragment);
+                    if (newline == output.npos)
+                    {
+                        return true;
+                    }
+                    if (!ReadLine(m_line))
+                    {
+                        return false;
+                    }
+                    m_line.clear();
+                    output.remove_prefix(newline + 1);
+                }
+                return true;
+            }
+
+            bool Complete() const { return m_line.empty() && m_hasTarFormat && m_entryCount != 0; }
+
+        private:
+            bool ReadLine(std::string_view line)
+            {
+                if (m_hasTarFormat)
+                {
+                    return false;
+                }
+                if (!line.empty() && line.back() == '\r')
+                {
+                    line.remove_suffix(1);
+                }
+
+                // The extra verbosity prints the format selected by the reader, not the
+                // filename extension or the compression wrapper. Require a tar dialect.
+                constexpr auto formatPrefix = "Archive Format: "sv;
+                constexpr auto compressionPrefix = ",  Compression: "sv;
+                if (line.substr(0, formatPrefix.size()) == formatPrefix)
+                {
+                    line.remove_prefix(formatPrefix.size());
+                    const auto separator = line.find(compressionPrefix);
+                    if (separator == line.npos)
+                    {
+                        return false;
+                    }
+                    const auto format = line.substr(0, separator);
+                    const auto compression = line.substr(separator + compressionPrefix.size());
+                    m_hasTarFormat = (format == "POSIX ustar format" || format == "GNU tar format" ||
+                        format == "POSIX pax interchange format" || format == "POSIX pax interchange format (Sun variant)" ||
+                        format == "tar (non-POSIX)") && (compression == "none" || compression == "gzip" ||
+                        compression == "bzip2" || compression == "xz" || compression == "zstd" || compression == "lz4");
+                    return m_hasTarFormat;
+                }
+
+                // Accept only regular files and directories. Reject all links, including
+                // hard links which can be displayed with regular-file permissions.
+                const bool directory = !line.empty() && line.front() == 'd';
+                if (++m_entryCount > PURE_FILES_MAX || line.size() < 11 ||
+                    (!directory && line.front() != '-') || line[10] != ' ' ||
+                    line.substr(1, 9).find_first_not_of("rwxstST-") != line.npos)
+                {
+                    return false;
+                }
+                line.remove_prefix(11);
+                auto next = [&line]() -> std::string_view
+                {
+                    const auto start = line.find_first_not_of(' ');
+                    if (start == line.npos)
+                    {
+                        return {};
+                    }
+                    line.remove_prefix(start);
+                    const auto end = line.find(' ');
+                    if (end == line.npos)
+                    {
+                        return {};
+                    }
+                    const auto token = line.substr(0, end);
+                    line.remove_prefix(end + 1);
+                    return token;
+                };
+                const auto links = next();
+                if (!IsDecimal(links) || next() != "0" || next() != "0")
+                {
+                    return false;
+                }
+                const auto sizeField = next();
+                uint64_t size = 0;
+                if (sizeField.empty())
+                {
+                    return false;
+                }
+                const auto [end, error] = std::from_chars(sizeField.data(), sizeField.data() + sizeField.size(), size);
+                if (error != std::errc{} || end != sizeField.data() + sizeField.size() ||
+                    size > PURE_SIZE_MAX - m_totalSize || (directory && size != 0))
+                {
+                    return false;
+                }
+
+                // C locale: month, day, and either year or time. Do not trim the path.
+                const auto month = next();
+                const auto day = next();
+                const auto yearOrTime = next();
+                if (month.size() != 3 || month.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != month.npos ||
+                    day.size() > 2 || !IsDecimal(day) ||
+                    !((yearOrTime.size() == 4 && IsDecimal(yearOrTime)) ||
+                        (yearOrTime.size() == 5 && yearOrTime[2] == ':' &&
+                            IsDecimal(yearOrTime.substr(0, 2)) && IsDecimal(yearOrTime.substr(3)))) ||
+                    !IsSafeTarPath(line, directory))
+                {
+                    return false;
+                }
+                m_totalSize += size;
+                return true;
+            }
+
+            static bool IsDecimal(std::string_view token)
+            {
+                return !token.empty() && token.find_first_not_of("0123456789") == token.npos;
+            }
+
+            std::string m_line;
+            uint64_t m_entryCount = 0;
+            uint64_t m_totalSize = 0;
+            bool m_hasTarFormat = false;
+        };
+
+        std::wstring QuoteTarPath(const std::filesystem::path& path)
+        {
+            const auto& value = path.native();
+            THROW_HR_IF(E_INVALIDARG, value.empty() || value.find(L'\"') != value.npos || value.find(L'\0') != value.npos);
+            // Double trailing backslashes before the closing quote in Windows argv syntax.
+            const auto trailing = value.size() - (value.find_last_not_of(L'\\') + 1);
+            return L'\"' + value + std::wstring(trailing, L'\\') + L'\"';
+        }
+
+        HRESULT RunTar(const std::filesystem::path& systemDirectory, const std::wstring& args,
+            IProgressCallback* progress, TarListing* listing = nullptr)
+        {
+            SECURITY_ATTRIBUTES security{ sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
+            wil::unique_handle readPipe;
+            wil::unique_handle writePipe;
+            RETURN_IF_WIN32_BOOL_FALSE(CreatePipe(readPipe.put(), writePipe.put(), &security, 0));
+            wil::unique_hfile input{ CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                &security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) };
+            RETURN_LAST_ERROR_IF(!input);
+
+            // Only inherit these handles, including when another thread has opened inheritable handles.
+            HANDLE handles[] = { input.get(), writePipe.get() };
+            SIZE_T attributeSize = 0;
+            InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
+            RETURN_HR_IF(E_UNEXPECTED, attributeSize == 0);
+            std::vector<std::byte> storage(attributeSize);
+            STARTUPINFOEXW startup{};
+            startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+            RETURN_IF_WIN32_BOOL_FALSE(InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeSize));
+            auto deleteAttributes = wil::scope_exit([&] { DeleteProcThreadAttributeList(startup.lpAttributeList); });
+            RETURN_IF_WIN32_BOOL_FALSE(UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                handles, sizeof(handles), nullptr, nullptr));
+            startup.StartupInfo.cb = sizeof(startup);
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = input.get();
+            startup.StartupInfo.hStdOutput = writePipe.get();
+            startup.StartupInfo.hStdError = writePipe.get();
+
+            // Keep the listing locale stable and do not inherit tar reader options from the environment.
+            std::wstring environment = L"LC_ALL=C";
+            environment += L'\0';
+            environment += L"PATH=" + systemDirectory.native();
+            environment += L'\0';
+            environment += L"SystemRoot=" + systemDirectory.parent_path().native();
+            environment += L'\0';
+
+            const auto tar = systemDirectory / L"tar.exe";
+            auto commandLine = QuoteTarPath(tar) + L' ' + args;
+            wil::unique_process_information process;
+            RETURN_IF_WIN32_BOOL_FALSE(CreateProcessW(tar.c_str(), commandLine.data(), nullptr, nullptr, TRUE,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment.data(),
+                systemDirectory.c_str(), &startup.StartupInfo, &process));
+            auto stopProcess = wil::scope_exit([&]
+            {
+                TerminateProcess(process.hProcess, ERROR_CANCELLED);
+                WaitForSingleObject(process.hProcess, INFINITE);
+            });
+            writePipe.reset();
+            IProgressCallback::CancelFunctionRemoval cancel;
+            if (progress)
+            {
+                cancel = progress->SetCancellationFunction([&] { TerminateProcess(process.hProcess, ERROR_CANCELLED); });
+                RETURN_HR_IF(E_ABORT, progress->IsCancelledBy(CancelReason::Any));
+            }
+
+            char buffer[4096];
+            DWORD read = 0;
+            while (ReadFile(readPipe.get(), buffer, sizeof(buffer), &read, nullptr))
+            {
+                // Diagnostics are deliberately merged into the listing, so even a warning
+                // with a zero exit status cannot produce a successful validation.
+                RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), !listing || !listing->Read({ buffer, read }));
+            }
+            RETURN_LAST_ERROR_IF(GetLastError() != ERROR_BROKEN_PIPE);
+            RETURN_LAST_ERROR_IF(WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0);
+            stopProcess.release();
+
+            DWORD exitCode = 0;
+            RETURN_IF_WIN32_BOOL_FALSE(GetExitCodeProcess(process.hProcess, &exitCode));
+            RETURN_HR_IF(E_ABORT, progress && progress->IsCancelledBy(CancelReason::Any));
+            RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), exitCode != 0 || (listing && !listing->Complete()));
+            return S_OK;
+        }
+    }
+
+    HRESULT TryExtractTarArchive(const std::filesystem::path& archivePath, const std::filesystem::path& destPath, IProgressCallback* progress) try
+    {
+        wchar_t systemDirectory[MAX_PATH];
+        const auto length = GetSystemDirectoryW(systemDirectory, ARRAYSIZE(systemDirectory));
+        RETURN_LAST_ERROR_IF(length == 0);
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), length >= ARRAYSIZE(systemDirectory));
+        const auto source = std::filesystem::absolute(archivePath);
+        const auto destination = std::filesystem::absolute(destPath);
+
+        // Deny writes and replacement to the archive until both invocations finish.
+        wil::unique_hfile archive{ CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) };
+        RETURN_LAST_ERROR_IF(!archive);
+
+        TarListing listing;
+        // Override owner names because bsdtar prints them verbatim in verbose mode.
+        RETURN_IF_FAILED(RunTar(systemDirectory, L"-tvvv --uid 0 --gid 0 -f " + QuoteTarPath(source), progress, &listing));
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(destination));
+        return RunTar(systemDirectory, L"-xkf " + QuoteTarPath(source) +
+            L" --no-same-owner --no-same-permissions --no-acls --no-fflags --no-xattrs -C " + QuoteTarPath(destination), progress);
+    }
+    CATCH_RETURN();
+
 #ifndef AICLI_DISABLE_TEST_HOOKS
+    bool TestHook_ValidateTarListing(std::string_view listing)
+    {
+        TarListing parser;
+        return parser.Read(listing) && parser.Complete();
+    }
+
     static bool* s_ScanArchiveResult_TestHook_Override = nullptr;
     static bool* s_ScanArchiveCalled_TestHook_Signal = nullptr;
 

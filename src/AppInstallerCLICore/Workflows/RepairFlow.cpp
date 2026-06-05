@@ -175,7 +175,7 @@ namespace AppInstaller::CLI::Workflow
                 ShowPromptsForSinglePackage(/* ensureAcceptance */ true) <<
                 DownloadInstaller;
 
-            if (installerType == InstallerTypeEnum::Zip)
+            if (IsArchiveType(installerType))
             {
                 context <<
                     ScanArchiveFromLocalManifest <<
@@ -395,6 +395,7 @@ namespace AppInstaller::CLI::Workflow
         case InstallerTypeEnum::Font:
             break;
         case InstallerTypeEnum::Zip:
+        case InstallerTypeEnum::Tar:
             THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
                 !context.Contains(Execution::Data::Installer) ||
                 context.Get<Execution::Data::Installer>()->EffectiveInstallerType() != InstallerTypeEnum::Font);

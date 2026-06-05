@@ -602,6 +602,36 @@ TEST_CASE("ExtractInstallerFromArchiveWithTar_InvalidZip", "[InstallFlow][workfl
     REQUIRE(installOutput.str().find(Resource::LocString(Resource::String::ExtractArchiveFailed).get()) != std::string::npos);
 }
 
+TEST_CASE("TarArchiveValidationCannotBeSkipped", "[InstallFlow][workflow]")
+{
+    TestCommon::TempDirectory tempDirectory("TarValidation");
+    const auto archive = tempDirectory.GetPath() / "not-a-tar.tar.gz";
+    std::filesystem::copy_file(TestDataFile("TestZip.zip").GetPath(), archive);
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    auto installer = YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Zip_Exe.yaml")).Installers.at(0);
+    installer.BaseInstallerType = InstallerTypeEnum::Tar;
+    context.Add<Data::Installer>(std::move(installer));
+    context.Add<Data::InstallerPath>(archive);
+
+    SECTION("Repository installer")
+    {
+        context << ScanArchiveFromLocalManifest << ExtractFilesFromArchive;
+    }
+    SECTION("Local manifest with the ZIP malware scan override enabled")
+    {
+        EnableAdminSetting(AppInstaller::Settings::BoolAdminSetting::LocalArchiveMalwareScanOverride);
+        context.Args.AddArg(Execution::Args::Type::Manifest, std::string_view{ "unused.yaml" });
+        context.Args.AddArg(Execution::Args::Type::IgnoreLocalArchiveMalwareScan);
+        context << ScanArchiveFromLocalManifest << ExtractFilesFromArchive;
+    }
+
+    REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_EXTRACT_ARCHIVE_FAILED);
+    REQUIRE_FALSE(std::filesystem::exists(tempDirectory.GetPath() / "extracted"));
+}
+
 TEST_CASE("MSStoreInstallFlowWithTestManifest", "[InstallFlow][workflow]")
 {
     TestCommon::TempFile installResultPath("TestMSStoreInstalled.txt");

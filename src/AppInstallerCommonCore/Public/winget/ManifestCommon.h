@@ -118,6 +118,7 @@ namespace AppInstaller::Manifest
         MSStore,
         Portable,
         Font,
+        Tar,
     };
 
     enum class UpdateBehaviorEnum

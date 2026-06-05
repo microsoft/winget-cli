@@ -530,6 +530,10 @@ namespace AppInstaller::Repository::Rest::Schema::V1_0::Json
         {
             return InstallerTypeEnum::Zip;
         }
+        else if (inStrLower == "tar")
+        {
+            return InstallerTypeEnum::Tar;
+        }
         else if (inStrLower == "appx" || inStrLower == "msix")
         {
             return InstallerTypeEnum::Msix;
