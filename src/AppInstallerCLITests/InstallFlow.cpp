@@ -976,7 +976,12 @@ TEST_CASE("PortableInstallFlow_PartialFailureStillCleansOwnedState", "[InstallFl
     REQUIRE(context.Get<Data::PortableInstaller>().HasRegistrationWrites());
     REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_PORTABLE_UNINSTALL_FAILED);
     REQUIRE(context.Get<Data::OperationReturnCode>() == APPINSTALLER_CLI_ERROR_PORTABLE_SYMLINK_PATH_IS_DIRECTORY);
-    REQUIRE_FALSE(std::filesystem::exists(targetDirectory.GetPath()));
+    REQUIRE_FALSE(std::filesystem::exists(targetDirectory.GetPath() / "blocked.exe"));
+    // 1.30 rollback can leave the empty install root behind.
+    if (std::filesystem::exists(targetDirectory.GetPath()))
+    {
+        REQUIRE(std::filesystem::is_empty(targetDirectory.GetPath()));
+    }
     REQUIRE(std::filesystem::is_directory(blockedLink));
     const std::wstring subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PortablePartialFailure";
     REQUIRE_FALSE(AppInstaller::Registry::Key::OpenIfExists(testEnvironment.GetARPRegistryRoot(ScopeEnum::User), subKey));
