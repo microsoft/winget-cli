@@ -38,6 +38,8 @@ Added the contract version 30 `InstallOptions.InstallDependenciesOnly` property 
 ## Bug Fixes
 
 ### Minor Bug Fixes
+* Prevented portable installation preparation failures from creating empty uninstall registrations or cleaning up an existing installation.
+* Allowed portable installation retries to reuse an exact empty uninstall registration left by an earlier failure, without overwriting populated registrations.
 * Fixed REST search results bypassing locally verifiable package filters and selectors. Extra manifests are retrieved only for complete source result sets of three or fewer packages. Normalized name/publisher criteria remain unvalidated client-side.
 * Fixed installed-package matching incorrectly combining names and publishers from different manifest entries.
 * Prevented unrestricted REST searches when a source declares all requested selectors unsupported.

@@ -473,6 +473,12 @@ namespace AppInstaller::CLI::Portable
 
     void PortableInstaller::SetExpectedState()
     {
+        // An empty registration must not resolve an index relative to the working directory.
+        if (InstallLocation.empty())
+        {
+            return;
+        }
+
         const auto& indexPath = InstallLocation / GetPortableIndexFileName();
 
         if (std::filesystem::exists(indexPath))

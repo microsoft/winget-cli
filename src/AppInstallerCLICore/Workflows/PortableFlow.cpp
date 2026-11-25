@@ -135,7 +135,11 @@ namespace AppInstaller::CLI::Workflow
         {
             if (packageIdentifier != portableInstaller.WinGetPackageIdentifier || sourceIdentifier != portableInstaller.WinGetSourceIdentifier)
             {
-                if (!context.Args.Contains(Execution::Args::Type::Force))
+                if (!portableInstaller.IsUpdate && portableInstaller.PrepareForARPEntryRecovery())
+                {
+                    AICLI_LOG(CLI, Info, << "Reusing empty portable registration for " << portableInstaller.GetProductCode());
+                }
+                else if (!context.Args.Contains(Execution::Args::Type::Force))
                 {
                     AICLI_LOG(CLI, Error, << "Registry match failed, skipping write to uninstall registry");
                     context.Reporter.Error() << Resource::String::PortablePackageAlreadyExists << std::endl;
@@ -285,6 +289,7 @@ namespace AppInstaller::CLI::Workflow
         EnsureSupportForPortableInstallScope(context, portableInstaller.GetScope());
         AICLI_RETURN_IF_TERMINATED(context);
 
+        bool installAttempted = false;
         try
         {
             context.Reporter.Info() << Resource::String::InstallFlowStartingPackageInstall << std::endl;
@@ -307,6 +312,7 @@ namespace AppInstaller::CLI::Workflow
                 }
             }
 
+            installAttempted = true;
             portableInstaller.Install(installType);
             context.Add<Execution::Data::CorrelatedAppsAndFeaturesEntries>({ portableInstaller.GetAppsAndFeaturesEntry() });
             context.Add<Execution::Data::OperationReturnCode>(ERROR_SUCCESS);
@@ -316,7 +322,7 @@ namespace AppInstaller::CLI::Workflow
         {
             context.Add<Execution::Data::OperationReturnCode>(Workflow::HandleException(context, std::current_exception()));
 
-            if (!portableInstaller.IsUpdate)
+            if (installAttempted && !portableInstaller.IsUpdate && portableInstaller.HasRegistrationWrites())
             {
                 context.Reporter.Warn() << Resource::String::PortableInstallFailed << std::endl;
                 portableInstaller.PrepareForCleanUp();

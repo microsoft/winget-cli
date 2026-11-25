@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "winget/PortableARPEntry.h"
 #include "winget/Manifest.h"
+#include <AppInstallerErrors.h>
 
 using namespace AppInstaller::Utility;
 
@@ -10,6 +11,19 @@ using namespace AppInstaller::Utility;
 
 namespace AppInstaller::Registry::Portable
 {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static HKEY s_UserRoot_TestHook_Override = nullptr;
+    static HKEY s_MachineRoot_TestHook_Override = nullptr;
+
+    void TestHook_SetPortableARPEntryRoots_Override(HKEY userRoot, HKEY machineRoot)
+    {
+        THROW_HR_IF(E_INVALIDARG, (userRoot == nullptr) != (machineRoot == nullptr));
+        THROW_HR_IF(E_UNEXPECTED, userRoot && s_UserRoot_TestHook_Override);
+        s_UserRoot_TestHook_Override = userRoot;
+        s_MachineRoot_TestHook_Override = machineRoot;
+    }
+#endif
+
     namespace
     {
         constexpr std::wstring_view s_UninstallRegistryX64 = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -61,16 +75,14 @@ namespace AppInstaller::Registry::Portable
         }
 
         m_subKey += L"\\" + ConvertToUTF16(m_productCode);
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_UserRoot_TestHook_Override)
+        {
+            m_root = m_scope == Manifest::ScopeEnum::Machine ? s_MachineRoot_TestHook_Override : s_UserRoot_TestHook_Override;
+        }
+#endif
         m_key = Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS);
-        if (m_key != NULL)
-        {
-            m_exists = true;
-        }
-        else
-        {
-            m_exists = false;
-            m_key = Key::Create(m_root, m_subKey);
-        }
+        m_exists = static_cast<bool>(m_key);
     }
 
     std::wstring_view ToString(PortableValueName valueName)
@@ -99,22 +111,78 @@ namespace AppInstaller::Registry::Portable
 
     std::optional<Value> PortableARPEntry::operator[](PortableValueName valueName) const
     {
-        return m_key[std::wstring{ ToString(valueName) }];
+        const auto key = GetKey();
+        return key ? key[std::wstring{ ToString(valueName) }] : std::nullopt;
+    }
+
+    Registry::Key PortableARPEntry::GetKey() const
+    {
+        return m_key ? m_key : Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS);
+    }
+
+    bool PortableARPEntry::IsEmpty() const
+    {
+        const auto key = GetKey();
+        if (!key)
+        {
+            return false;
+        }
+
+        DWORD subKeyCount = 0;
+        DWORD valueCount = 0;
+        THROW_IF_WIN32_ERROR(RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subKeyCount, nullptr, nullptr,
+            &valueCount, nullptr, nullptr, nullptr, nullptr));
+        return subKeyCount == 0 && valueCount == 0;
+    }
+
+    bool PortableARPEntry::PrepareForRecovery()
+    {
+        if (m_exists && IsEmpty())
+        {
+            m_recoveryPending = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    Registry::Key& PortableARPEntry::GetOrCreateKey()
+    {
+        if (m_recoveryPending)
+        {
+            THROW_HR_IF(APPINSTALLER_CLI_ERROR_PORTABLE_PACKAGE_ALREADY_EXISTS, !IsEmpty());
+        }
+
+        if (!m_key)
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            if (m_root == s_UserRoot_TestHook_Override || m_root == s_MachineRoot_TestHook_Override)
+            {
+                m_key = Key::Create(m_root, m_subKey, REG_OPTION_VOLATILE);
+                return m_key;
+            }
+#endif
+            m_key = Key::Create(m_root, m_subKey);
+        }
+
+        return m_key;
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, const std::wstring& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, value, REG_SZ);
+        GetOrCreateKey().SetValue(std::wstring{ ToString(valueName) }, value, REG_SZ);
+        m_recoveryPending = false;
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, const std::string_view& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, ConvertToUTF16(value), REG_SZ);
+        SetValue(valueName, ConvertToUTF16(value));
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, bool& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, value);
+        GetOrCreateKey().SetValue(std::wstring{ ToString(valueName) }, value);
+        m_recoveryPending = false;
     }
 
     void PortableARPEntry::Delete()
