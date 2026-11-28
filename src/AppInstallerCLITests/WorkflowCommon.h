@@ -42,6 +42,7 @@ namespace TestCommon
         const extern TestSourceResult TestInstaller_Exe_LatestInstalled;
         const extern TestSourceResult TestInstaller_Exe_LicenseAgreement;
         const extern TestSourceResult TestInstaller_Exe_NothingInstalled;
+        const extern TestSourceResult TestInstaller_Exe_UnknownArchitecture;
         const extern TestSourceResult TestInstaller_Exe_UnknownVersion;
         const extern TestSourceResult TestInstaller_Exe_UnsupportedArguments;
         const extern TestSourceResult TestInstaller_Exe_UpgradeAllWithDuplicateUpgradeItems;

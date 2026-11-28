@@ -54,6 +54,9 @@ namespace AppInstallerCLIE2ETests
             Assert.That(result.StdOut, Does.Contain("AppInstallerTest.TestExeInstaller"));
             Assert.That(result.StdOut, Does.Contain("1.0.0.0"));
             Assert.That(result.StdOut, Does.Contain("2.0.0.0"));
+            Assert.That(result.StdOut, Does.Contain("Architecture"));
+            // TestExeInstaller is installed through WinGet, which records its architecture in tracking metadata.
+            Assert.That(result.StdOut, Does.Contain("X86"));
         }
 
         /// <summary>

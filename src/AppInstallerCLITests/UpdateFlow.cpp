@@ -1294,3 +1294,37 @@ TEST_CASE("ListCommand_UpgradeAvailable_NotInstalled", "[ListCommand][workflow]"
     REQUIRE(listOutput.str().find(Resource::LocString(Resource::String::UpdateNoPackagesFound).get()) == std::string::npos);
     REQUIRE(listOutput.str().find(Resource::LocString(Resource::String::NoPackagesNeedUpdate).get()) == std::string::npos);
 }
+
+TEST_CASE("ListCommand_ArchitectureMissing", "[ListCommand][workflow]")
+{
+    std::ostringstream listOutput;
+    TestContext context{ listOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ TSR::TestInstaller_Exe }));
+
+    ListCommand list({});
+    list.Execute(context);
+    INFO(listOutput.str());
+
+    REQUIRE(context.GetTerminationHR() == S_OK);
+    REQUIRE(listOutput.str().find("AppInstallerCliTest.TestExeInstaller") != std::string::npos);
+    REQUIRE(listOutput.str().find(Resource::LocString(Resource::String::ArchitectureHeader).get()) != std::string::npos);
+    REQUIRE(listOutput.str().find("Unknown") != std::string::npos);
+}
+
+TEST_CASE("ListCommand_ArchitectureUnrecognized", "[ListCommand][workflow]")
+{
+    std::ostringstream listOutput;
+    TestContext context{ listOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ TSR::TestInstaller_Exe_UnknownArchitecture }));
+
+    ListCommand list({});
+    list.Execute(context);
+    INFO(listOutput.str());
+
+    REQUIRE(context.GetTerminationHR() == S_OK);
+    REQUIRE(listOutput.str().find("AppInstallerCliTest.TestExeInstaller") != std::string::npos);
+    REQUIRE(listOutput.str().find(Resource::LocString(Resource::String::ArchitectureHeader).get()) != std::string::npos);
+    REQUIRE(listOutput.str().find("Unknown") != std::string::npos);
+}
