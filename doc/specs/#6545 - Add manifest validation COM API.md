@@ -216,6 +216,12 @@ invalid file bytes; decoding with replacement can silently change the submitted 
 strictly rejects invalid UTF-16 in content or document names, including unpaired surrogates, with
 `E_INVALIDARG` rather than replacing it. It snapshots the content and labels for the invocation;
 callers must not mutate the collection or its entries until the synchronous call returns.
+
+The native YAML parser loads only the first document in each `Content` string; subsequent documents
+are ignored and are not validated, even if they are malformed. A successful result therefore does not
+indicate that trailing documents are valid. Callers validating a multi-file manifest must supply its
+documents as separate inputs.
+
 The parser determines input type from the manifest content and number of documents.
 `Full` and `Partial` require a single input to be a singleton, preview, or merged manifest, subject to
 the native mode-specific restrictions, and multiple inputs to form a complete multi-file set.
@@ -291,10 +297,11 @@ their original severity even when `TreatWarningsAsErrors` changes the overall re
 | Warnings only | `true` | `Warning` | `APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING` |
 | One or more errors, with or without warnings | Either | `Error` | `APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_FAILURE` |
 
-`Code` is a stable, non-localized string identifier derived from the native manifest error identifier,
-such as `RequiredFieldMissing` or `InvalidFieldValue`. A string is used instead of a WinRT enum so a
-new native diagnostic does not require a new COM contract before callers can receive it. Callers
-should use `Code` for programmatic decisions and treat unknown codes as valid future values.
+`Code` is a stable, non-localized string identifier. For native validation issues it is derived from
+the native manifest error identifier, such as `RequiredFieldMissing` or `InvalidFieldValue`; the API
+also defines codes for input failures described below. A string is used instead of a WinRT enum so a
+new diagnostic does not require a new COM contract before callers can receive it. Callers should use
+`Code` for programmatic decisions and treat unknown codes as valid future values.
 
 `Message` is human-readable and intended for display, but localization is not guaranteed. Native
 validation messages are currently in English; parser messages may have different sources. Callers
@@ -311,10 +318,10 @@ empty native issue collection:
 - Invalid arguments and unexpected failures raise exceptions with their applicable HRESULTs. They do
   not return a validation result.
 
-The native input boundary must be refactored or supplemented to load each supplied string as a YAML
-document, retain its schema header and diagnostic label, and pass the resulting documents together to
-the native manifest parser. It must identify YAML syntax failures before they are wrapped as generic
-`ManifestException` instances. Preserve the native behavior of existing callers.
+The COM adapter loads each supplied string using the existing native YAML parser, retains its schema
+header and diagnostic label, and passes the resulting documents together to the native manifest
+parser. It identifies YAML syntax failures before they are wrapped as generic `ManifestException`
+instances. No changes to the native YAML parser's document-loading behavior are required.
 
 ### Processing flow
 
@@ -376,6 +383,8 @@ Automated tests will cover:
   when the selected `Full` or `Partial` mode requires a complete manifest.
 - Null or empty input collections, null entries, empty content, malformed YAML, and unsupported
   manifest versions, with the specified distinct outcomes.
+- A valid first document followed by another or a malformed trailing document: return the result for
+  the first document only, without reporting diagnostics for the trailing document.
 - Unicode content and line breaks preserved through conversion to the native parser, and invalid
   UTF-16 in content or document names rejected without replacement.
 - Filename and descriptive document labels preserved in applicable diagnostics, and unlabeled
