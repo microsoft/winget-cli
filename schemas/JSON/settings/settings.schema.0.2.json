@@ -339,13 +339,18 @@
           "type": "boolean",
           "default": false
         },
+        "interactivePackageSelection": {
+          "description": "Enable interactive selection for ambiguous package matches",
+          "type": "boolean",
+          "default": false
+        },
         "resume": {
           "description": "Enable support for some commands to resume",
           "type": "boolean",
           "default": false
         },
-        "sourcePriority": {
-          "description": "Enable source priority feature",
+        "deltaIndex": {
+          "description": "Enable acquiring source index updates as a delta against a baseline, rather than downloading the full index",
           "type": "boolean",
           "default": false
         }

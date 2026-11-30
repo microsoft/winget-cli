@@ -31,6 +31,8 @@ The solution uses:
 - vcpkg for C++ dependencies
 - NuGet for C++ and .NET dependencies
 
+CI uses `/p:PreferredToolArchitecture=x64` to avoid 32-bit linker memory limits without changing the target architecture. Use the same setting for command-line Release builds.
+
 ### Running/Debugging
 
 1. Deploy solution: Build > Deploy Solution
@@ -156,6 +158,7 @@ void WorkflowTask(Execution::Context& context)
 ## Contributing
 
 - Review `CONTRIBUTING.md` for workflow
+- For user-visible changes, add a unique release note fragment following `doc/release-notes/README.md`; do not append to `doc/ReleaseNotes.md` or commit generated notes.
 - File/discuss issues before starting work
 - Specs required for features (stored in `doc/specs/`); see `.github/instructions/specs.instructions.md` for detailed guidance
 - Follow existing code style (see `stylecop.json`)

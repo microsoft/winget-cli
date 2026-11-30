@@ -2,8 +2,17 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
+#include "TestSettings.h"
 #include <AppInstallerFileLogger.h>
 #include <AppInstallerStrings.h>
+#include <AppInstallerTelemetry.h>
+#include <COMContext.h>
+#include <ExecutionArgs.h>
+#include <Invocation.h>
+#include <winget/ThreadGlobals.h>
+#include <future>
+#include <set>
 
 using namespace AppInstaller::Logging;
 using namespace AppInstaller::Utility;
@@ -199,6 +208,77 @@ namespace
     }
 }
 
+TEST_CASE("Invocation_StartupLogsSurviveWrapping", "[logging]")
+{
+    using namespace AppInstaller::CLI;
+    TestUserSettings settings;
+    settings.Set<AppInstaller::Settings::Setting::TelemetryDisable>(true);
+    AppInstaller::ThreadLocalStorage::WingetThreadGlobals threadGlobals;
+    auto previousThreadGlobals = threadGlobals.SetForCurrentThread();
+    const std::string proxy = "https://ProxyUser:ProxyPassword@proxy.invalid:8080";
+    Invocation invocation{ { "install", "--proxy", proxy } };
+    Execution::Args args;
+    args.AddArg(Execution::Args::Type::Proxy, proxy);
+
+    TempFile logFile{ "Invocation_StartupLogsWrapping", ".log" };
+    auto logger = std::make_unique<FileLogger>(logFile.GetPath());
+    auto* fileLogger = logger.get();
+    Log().SetEnabledChannels(AppInstaller::Logging::Channel::CLI | AppInstaller::Logging::Channel::Core);
+    Log().SetLevel(DefaultLevel);
+    Log().AddLogger(std::move(logger));
+    Telemetry().LogStartup(false, false);
+    invocation.Log(args, ConvertToUTF16("winget install --proxy " + proxy));
+    const auto headerSize = std::filesystem::file_size(logFile.GetPath());
+    fileLogger->SetMaximumSize(static_cast<std::ofstream::off_type>(headerSize + 32));
+    fileLogger->WriteDirect(DefaultChannel, DefaultLevel, std::string(static_cast<size_t>(headerSize + 64), 'x'));
+    Log().RemoveLogger(FileLogger::GetNameForPath(logFile.GetPath()));
+
+    std::ifstream logStream{ logFile.GetPath(), std::ios::binary };
+    const auto logContents = ReadEntireStream(logStream);
+    INFO("Log contents:\n" << logContents);
+    REQUIRE(logContents.find(WrapIndicator) != std::string::npos);
+    CHECK(logContents.find("WinGet, version [") != std::string::npos);
+    CHECK(logContents.find("Command line Args: winget install --proxy https://[redacted]@proxy.invalid:8080/\r\n") != std::string::npos);
+    CHECK(logContents.find("WinGet invoked with arguments: 'install' '--proxy' 'https://[redacted]@proxy.invalid:8080/'\r\n") != std::string::npos);
+    CHECK(logContents.find("ProxyUser") == std::string::npos);
+    CHECK(logContents.find("ProxyPassword") == std::string::npos);
+}
+
+TEST_CASE("COMFileLogging_InitializationFailureIsNonFatal", "[logging]")
+{
+    TestUserSettings settings;
+    AppInstaller::ThreadLocalStorage::WingetThreadGlobals threadGlobals;
+    auto previousThreadGlobals = threadGlobals.SetForCurrentThread();
+
+    TempFile blocker{ "FileLogger_BlockedParent", ".tmp" };
+    {
+        std::ofstream file{ blocker.GetPath() };
+        file << "Not a directory";
+        REQUIRE(file.good());
+    }
+
+    auto logPath = blocker.GetPath() / "test.log";
+    REQUIRE_THROWS(FileLogger{ logPath });
+    REQUIRE_THROWS(FileLogger::Add(logPath));
+    REQUIRE_FALSE(Log().ContainsLogger(FileLogger::GetNameForPath(logPath)));
+
+    using namespace AppInstaller::Runtime;
+    auto restorePaths = wil::scope_exit([]()
+        {
+            TestHook_ClearPathOverrides();
+            SetTestPathOverrides();
+        });
+    AppInstaller::Filesystem::PathDetails blockedPath;
+    blockedPath.Path = blocker.GetPath() / "logs";
+    blockedPath.Create = GENERATE(false, true);
+    TestHook_SetPathOverride(PathName::DefaultLogLocation, blockedPath);
+
+    REQUIRE_NOTHROW(AppInstaller::CLI::Execution::COMContext::SetLoggers(AppInstaller::Logging::Channel::All, Level::Verbose));
+    REQUIRE_FALSE(Log().ContainsLogger("file"));
+    REQUIRE(Log().ContainsLogger("Trace"));
+    REQUIRE_FALSE(Log().ContainsLogger("OutputDebugStringLogger"));
+}
+
 TEST_CASE("FileLogger_MaximumSize", "[logging]")
 {
     auto tagState = GENERATE(TagState_Unset, TagState_SetAtStart, TagState_SetAfterLogging);
@@ -242,4 +322,80 @@ TEST_CASE("FileLogger_MaximumSize_ManyWraps", "[logging]")
     expectedFileContents.push_back(largeStringView.substr(0, initSize));
 
     ValidateFileContents(tempFile, expectedFileContents, maximumSize);
+}
+
+TEST_CASE("FileLogger_ConcurrentWritesPreserveCompleteLines", "[logging]")
+{
+    bool formatted = GENERATE(false, true);
+    std::ofstream::off_type maximumSize = GENERATE(0, 4 * 1024 * 1024);
+    TempFile tempFile{ "FileLogger_ConcurrentWrites", ".log" };
+    constexpr size_t workerCount = 8;
+    constexpr size_t messagesPerWorker = 1000;
+    std::vector<std::vector<std::string>> messages(workerCount);
+    std::set<std::string> expected;
+    for (size_t worker = 0; worker < workerCount; ++worker)
+    {
+        for (size_t message = 0; message < messagesPerWorker; ++message)
+        {
+            auto text = "parallel-log:" + std::to_string(worker) + ":" + std::to_string(message) + ":" + std::string(128, 'x');
+            expected.insert(text);
+            messages[worker].emplace_back(std::move(text));
+        }
+    }
+
+    {
+        FileLogger original{ tempFile };
+        original.SetMaximumSize(maximumSize);
+        FileLogger logger{ std::move(original) };
+        std::promise<void> start;
+        auto started = start.get_future().share();
+        std::vector<std::future<void>> workers;
+        auto releaseOnFailure = wil::scope_exit([&]() { start.set_value(); });
+        for (size_t worker = 0; worker < workerCount; ++worker)
+        {
+            workers.emplace_back(std::async(std::launch::async, [&, worker]()
+                {
+                    started.wait();
+                    for (const auto& message : messages[worker])
+                    {
+                        if (formatted)
+                        {
+                            logger.Write(DefaultChannel, DefaultLevel, message);
+                        }
+                        else
+                        {
+                            logger.WriteDirect(DefaultChannel, DefaultLevel, message);
+                        }
+                    }
+                }));
+        }
+        start.set_value();
+        releaseOnFailure.release();
+        for (auto& worker : workers)
+        {
+            worker.get();
+        }
+    }
+
+    std::ifstream file{ tempFile.GetPath() };
+    REQUIRE(file.is_open());
+    std::string line;
+    size_t lineCount = 0;
+    while (std::getline(file, line))
+    {
+        INFO("Line " << lineCount << ": " << line);
+        std::string message = line;
+        if (formatted)
+        {
+            constexpr std::string_view prefix = " <I> [CORE] ";
+            auto position = line.find(prefix);
+            REQUIRE(position != std::string::npos);
+            message = line.substr(position + prefix.size());
+        }
+        REQUIRE(expected.erase(message) == 1);
+        ++lineCount;
+    }
+    REQUIRE(file.eof());
+    REQUIRE(lineCount == workerCount * messagesPerWorker);
+    REQUIRE(expected.empty());
 }

@@ -174,7 +174,9 @@ namespace AppInstaller::CLI
         case Execution::Args::Type::All:
             return { type, "all"_liv, 'r', "recurse"_liv, ArgTypeCategory::MultiplePackages };
         case Execution::Args::Type::IncludeUnknown:
-            return { type, "include-unknown"_liv, 'u', "unknown"_liv, ArgTypeCategory::CopyFlagToSubContext };
+            return { type, "include-unknown"_liv, 'u', "unknown"_liv, ArgTypeCategory::CopyFlagToSubContext, ArgTypeExclusiveSet::UnknownVersion };
+        case Execution::Args::Type::IgnoreUnknown:
+            return { type, "ignore-unknown"_liv, ArgTypeCategory::None, ArgTypeExclusiveSet::UnknownVersion };
         case Execution::Args::Type::IncludePinned:
             return { type, "include-pinned"_liv, "pinned"_liv, ArgTypeCategory::CopyFlagToSubContext };
         case Execution::Args::Type::UninstallPrevious:
@@ -305,6 +307,8 @@ namespace AppInstaller::CLI
             return { type, "wait"_liv };
         case Execution::Args::Type::OpenLogs:
             return { type, "open-logs"_liv, "logs"_liv };
+        case Execution::Args::Type::OutputLocale:
+            return { type, "output-locale"_liv, ArgTypeCategory::None };
         case Execution::Args::Type::Force:
             return { type, "force"_liv, ArgTypeCategory::CopyFlagToSubContext };
         case Execution::Args::Type::OutputFile:
@@ -422,6 +426,8 @@ namespace AppInstaller::CLI
             return Argument{ type, Resource::String::IgnoreLocalArchiveMalwareScanArgumentDescription, ArgumentType::Flag, Settings::TogglePolicy::Policy::LocalArchiveMalwareScanOverride, Settings::BoolAdminSetting::LocalArchiveMalwareScanOverride };
         case Args::Type::IgnoreUnavailable:
             return Argument{ type, Resource::String::IgnoreUnavailableArgumentDescription, ArgumentType::Flag };
+        case Args::Type::IgnoreUnknown:
+            return Argument{ type, Resource::String::IgnoreUnknownArgumentDescription, ArgumentType::Flag };
         case Args::Type::SourceName:
             return Argument{ type, Resource::String::SourceNameArgumentDescription, ArgumentType::Positional, false };
         case Args::Type::SourceArg:
@@ -433,7 +439,7 @@ namespace AppInstaller::CLI
         case Args::Type::SourceEditExplicit:
             return Argument{ type, Resource::String::SourceEditExplicitArgumentDescription, ArgumentType::Standard };
         case Args::Type::SourcePriority:
-            return Argument{ type, Resource::String::SourcePriorityArgumentDescription, ArgumentType::Standard, ExperimentalFeature::Feature::SourcePriority };
+            return Argument{ type, Resource::String::SourcePriorityArgumentDescription, ArgumentType::Standard };
         case Args::Type::SourceTrustLevel:
             return Argument{ type, Resource::String::SourceTrustLevelArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help };
         case Args::Type::ValidateManifest:
@@ -474,6 +480,8 @@ namespace AppInstaller::CLI
             return Argument{ type, Resource::String::ProductCodeArgumentDescription, ArgumentType::Standard, false };
         case Args::Type::OpenLogs:
             return Argument{ type, Resource::String::OpenLogsArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
+        case Args::Type::OutputLocale:
+            return Argument{ type, Resource::String::OutputLocaleArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help };
         case Args::Type::UninstallPrevious:
             return Argument{ type, Resource::String::UninstallPreviousArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
         case Args::Type::Force:
@@ -520,6 +528,7 @@ namespace AppInstaller::CLI
         args.push_back(ForType(Args::Type::Help));
         args.push_back(ForType(Args::Type::Wait));
         args.push_back(ForType(Args::Type::OpenLogs));
+        args.push_back(ForType(Args::Type::OutputLocale));
         args.push_back(ForType(Args::Type::NoVT));
         args.push_back(ForType(Args::Type::RainbowStyle));
         args.push_back(ForType(Args::Type::RetroStyle));

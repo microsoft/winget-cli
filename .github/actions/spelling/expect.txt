@@ -5,6 +5,7 @@ ABORTIFHUNG
 accepteula
 ACCESSDENIED
 ACCESSTOKEN
+aclapi
 ACL'd
 adjacents
 adminproperties
@@ -86,9 +87,11 @@ centralus
 certmgr
 certs
 cgi
+Cim
 cinq
 CLASSNOTREG
 CLOSEAPP
+closesocket
 cloudapp
 clsctx
 cmpwgc
@@ -115,6 +118,7 @@ countryregion
 Cov
 CPIL
 createmanifestmetadata
+createview
 crt
 cswinrt
 ctc
@@ -162,6 +166,7 @@ ecfr
 ecfrbrowse
 EFGH
 ENDSESSION
+EOP
 EQU
 ERANGE
 errcode
@@ -228,6 +233,7 @@ Hackathon
 hashtables
 helplib
 helplibrary
+Herausgeber
 hhx
 highcontrast
 HINSTANCE
@@ -239,6 +245,7 @@ Hostx
 Howto
 hre
 hresults
+htonl
 hwnd
 hybridcrt
 Hyperlink
@@ -253,9 +260,12 @@ idl
 IDSC
 idx
 IFACEMETHODIMP
+IHDR
 iid
 img
+INADDR
 inet
+inmemorydb
 innererror
 inproc
 Insta
@@ -332,6 +342,7 @@ Luffytaro
 maclachlan
 Madhusudhan
 MAJORVERSION
+MAKEWORD
 malware
 mapdatafolding
 Maxed
@@ -346,6 +357,7 @@ mdmp
 mdmpto
 MDs
 megamorf
+mgmt
 microsoftentraid
 microsoftentraidforazureblobstorage
 midl
@@ -373,8 +385,10 @@ mta
 Mugiwara
 Multideclaration
 mysource
+namespaceapi
 nativehandle
 NBLGGH
+ncalrpc
 ncreate
 NESTEDINSTALLER
 netlify
@@ -401,9 +415,13 @@ NOTRACK
 NOUPDATE
 nowarn
 npmjs
+NRNW
+NRNWNX
 nsis
 NRVO
 NTFS
+ntohs
+nullability
 objbase
 objidl
 octokitnet
@@ -414,6 +432,7 @@ onefuzz
 oop
 opensource
 OPTOUT
+optoverview
 osfhandle
 oss
 outfile
@@ -446,6 +465,7 @@ pidl
 pidlist
 PKCS
 pkgmgr
+pkgs
 pkindex
 pkix
 placeholders
@@ -465,6 +485,7 @@ PROPVARIANT
 proxystub
 psapi
 pscustomobject
+PSECURITY
 pseudocode
 PSHOST
 psobject
@@ -548,6 +569,9 @@ shortguid
 SHOWNORMAL
 sid
 Sideload
+SIDTo
+SIDW
+siex
 SIGNATUREHASH
 silentpreferred
 SINGLETHREADED
@@ -569,24 +593,29 @@ sqlite
 Srinivasan
 SRL
 srs
+STARTUPINFOEX
 STDMETHODCALLTYPE
 storeapps
 storeorigin
 STRRET
 stylecop
+subauthority
 SUBCHAN
 subdir
 subkey
+subtags
 Sudarshan
 superstring
 swgus
 SYD
 SYG
+Systemarchitektur
 systemnotsupported
 tableoutput
 Tagit
 TARG
 taskhostw
+tcpip
 tcreate
 tcs
 tellp
@@ -599,6 +628,7 @@ timespan
 Tlg
 tlhelp
 TLSCAs
+tokeninfo
 tombstoned
 tombstoning
 Toolhelp
@@ -645,6 +675,8 @@ vcredist
 vcx
 versioned
 VERSIONINFO
+Verzeichnisse
+virtuals
 VIWEC
 vns
 vscodeignore
@@ -675,10 +707,12 @@ wingetconfigroot
 wingetcreate
 wingetdev
 wingetutil
+WINNT
 winreg
 winrtact
 winstring
 wintrust
+withoutrowid
 WMI
 wmmc
 wnd
@@ -690,6 +724,7 @@ Wpp
 wpr
 wprp
 wputenv
+WSADATA
 wsb
 wsl
 wsv
@@ -698,6 +733,7 @@ WVT
 wwinmain
 WZDNCRFJ
 xcopy
+XCount
 Xes
 XFile
 XManifest
@@ -709,6 +745,7 @@ XRESOURCEZORO
 xsi
 yamato
 yao
+YCount
 Zabcdefghijklmnopqrstuvwxyz
 Zanollo
 ZIPHASH

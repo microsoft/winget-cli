@@ -407,6 +407,30 @@ They can be configured through the settings file 'winget settings'.</value>
   <data name="MultiplePackagesFound" xml:space="preserve">
     <value>Multiple packages found matching input criteria. Please refine the input.</value>
   </data>
+  <data name="PackageSelectionTitle" xml:space="preserve">
+    <value>Multiple packages match. Choose one.</value>
+    <comment>Introduces a numbered list of packages the user can choose from.</comment>
+  </data>
+  <data name="NumberedSelectionPrompt" xml:space="preserve">
+    <value>Enter a number (1-{0}), or 0 to cancel:</value>
+    <comment>{Locked="{0}"} {0} is the number of choices in the list. The input is a numeric choice; 0 cancels the command.</comment>
+  </data>
+  <data name="NumberedSelectionInvalid" xml:space="preserve">
+    <value>Invalid selection.</value>
+    <comment>Shown after invalid or empty input to a numbered selection prompt.</comment>
+  </data>
+  <data name="PackageSelectionSelected" xml:space="preserve">
+    <value>Selected: {0} [{1}]</value>
+    <comment>{Locked="{0}","{1}"} {0} is the package name and {1} is its identifier. Confirms the user's choice before continuing the original command.</comment>
+  </data>
+  <data name="PackageSelectionRefine" xml:space="preserve">
+    <value>Specify a package with --id &lt;ID&gt; --exact --source &lt;SOURCE&gt;.</value>
+    <comment>{Locked="--id","--exact","--source","ID","SOURCE"} Guidance when multiple packages match. ID and SOURCE are placeholders.</comment>
+  </data>
+  <data name="PackageSelectionRefineForExport" xml:space="preserve">
+    <value>Specify a package with --package-id &lt;ID&gt; --source &lt;SOURCE&gt;.</value>
+    <comment>{Locked="--package-id","--source","ID","SOURCE"} Guidance for configure export when multiple packages match. ID and SOURCE are placeholders.</comment>
+  </data>
   <data name="NameArgumentDescription" xml:space="preserve">
     <value>Filter results by name</value>
   </data>
@@ -859,6 +883,10 @@ They can be configured through the settings file 'winget settings'.</value>
   <data name="OutputFileArgumentDescription" xml:space="preserve">
     <value>File where the result is to be written</value>
   </data>
+  <data name="OutputLocaleArgumentDescription" xml:space="preserve">
+    <value>Locale to use for the output of this command (BCP47 format)</value>
+    <comment>{Locked="BCP47"} Description for the --output-locale argument. This sets the locale used for WinGet's own output messages for a single invocation, and is separate from the --locale argument, which selects the package/manifest localization.</comment>
+  </data>
   <data name="ImportFileArgumentDescription" xml:space="preserve">
     <value>File describing the packages to install</value>
   </data>
@@ -886,6 +914,9 @@ They can be configured through the settings file 'winget settings'.</value>
   </data>
   <data name="NoPackagesInImportFile" xml:space="preserve">
     <value>No packages found in import file</value>
+  </data>
+  <data name="NoPackagesNeedUpdate" xml:space="preserve">
+    <value>No packages need an update.</value>
   </data>
   <data name="InvalidJsonFile" xml:space="preserve">
     <value>JSON file is not valid</value>
@@ -1383,11 +1414,16 @@ Please specify one of them using the --source option to proceed.</value>
     <value>Select the architecture</value>
   </data>
   <data name="IncludeUnknownArgumentDescription" xml:space="preserve">
-    <value>Upgrade packages even if their current version cannot be determined</value>
+    <value>Upgrade packages with unknown versions</value>
+    <comment>Unknown refers to the currently installed package version, not the available upgrade version.</comment>
+  </data>
+  <data name="IgnoreUnknownArgumentDescription" xml:space="preserve">
+    <value>Hide unknown version notices</value>
+    <comment>These packages are already skipped by default when listing or installing upgrades. This option only suppresses the aggregate notice; it does not allow upgrading them or suppress other diagnostics.</comment>
   </data>
   <data name="IncludeUnknownInListArgumentDescription" xml:space="preserve">
-    <value>List packages even if their current version cannot be determined. Can only be used with the --upgrade-available argument</value>
-    <comment>{Locked="--upgrade-available"}</comment>
+    <value>List upgrades with unknown versions</value>
+    <comment>Unknown refers to the currently installed package version. This option requires upgrade-available and only lists packages; it does not install upgrades.</comment>
   </data>
   <data name="UpgradeUnknownVersionExplanation" xml:space="preserve">
     <value>This package's version number cannot be determined. To upgrade it anyway, add the argument --include-unknown to your previous command.</value>
@@ -1400,6 +1436,10 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="UpgradeRequireExplicitCount" xml:space="preserve">
     <value>{0} package(s) are pinned and need to be explicitly upgraded.</value>
     <comment>{Locked="{0}"} {0} is a placeholder that is replaced by an integer number of packages that require explicit upgrades.</comment>
+  </data>
+  <data name="UpgradeNotApplicableCount" xml:space="preserve">
+    <value>{0} package(s) were skipped because an available upgrade does not apply to the selected scope or other requirements.</value>
+    <comment>{Locked="{0}"} {0} is the number of packages skipped for this reason during winget upgrade --all.</comment>
   </data>
   <data name="InvalidArgumentWithoutQueryError" xml:space="preserve">
     <value>The arguments provided can only be used with a query.</value>
@@ -1590,8 +1630,8 @@ Please specify one of them using the --source option to proceed.</value>
     <value>Archive scan detected malware. To override this check use --ignore-local-archive-malware-scan</value>
     <comment>{Locked="--ignore-local-archive-malware-scan"}</comment>
   </data>
-  <data name="ArchiveFailedMalwareScanOverridden" xml:space="preserve">
-    <value>Archive scan detected malware. Proceeding due to --ignore-local-archive-malware-scan</value>
+  <data name="ArchiveMalwareScanSkipped" xml:space="preserve">
+    <value>Archive malware scan skipped due to --ignore-local-archive-malware-scan</value>
     <comment>{Locked="--ignore-local-archive-malware-scan"}</comment>
   </data>
   <data name="NoUpgradeArgumentDescription" xml:space="preserve">
@@ -1757,11 +1797,12 @@ Please specify one of them using the --source option to proceed.</value>
     <comment>{Locked="WinGet"}</comment>
   </data>
   <data name="IncludePinnedArgumentDescription" xml:space="preserve">
-    <value>Upgrade packages even if they have a non-blocking pin</value>
+    <value>Upgrade packages with non-blocking pins</value>
+    <comment>A pin is a package upgrade restriction. This option includes non-blocking pins but does not bypass blocking or version-gating pins.</comment>
   </data>
   <data name="IncludePinnedInListArgumentDescription" xml:space="preserve">
-    <value>List packages even if they have a pin that prevents upgrade. Can only be used with the --upgrade-available argument</value>
-    <comment>{Locked="--upgrade-available"}</comment>
+    <value>List upgrades blocked by pins</value>
+    <comment>A pin is a package upgrade restriction. This option requires upgrade-available and only lists packages; it does not bypass pins to install upgrades.</comment>
   </data>
   <data name="PinRemovedSuccessfully" xml:space="preserve">
     <value>Pin removed successfully</value>
@@ -2887,11 +2928,13 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="RepairOperationNotSupported" xml:space="preserve">
     <value>The installer technology in use does not support repair.</value>
   </data>
-  <data name="NoAdminRepairForUserScopePackage" xml:space="preserve">
-    <value>The package installed for user scope cannot be repaired when running with administrator privileges.</value>
+  <data name="AdminContextActionProhibited" xml:space="preserve">
+    <value>This operation is not permitted from an elevated process because it uses data writable without administrator privileges. Try again from a non-administrator context.</value>
+    <comment>An operation was blocked because the process is running with the elevated half of a split UAC token and would act on user-writable data. Ask the caller to retry without elevation; this does not require changing accounts.</comment>
   </data>
   <data name="APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED" xml:space="preserve">
-    <value>The requested operation is not permitted from an administrator context on packages installed within the user scope.</value>
+    <value>This operation is not permitted from an elevated process because it uses data writable without administrator privileges. Try again from a non-administrator context.</value>
+    <comment>An operation was blocked because the process is running with the elevated half of a split UAC token and would act on user-writable data. Ask the caller to retry without elevation; this does not require changing accounts.</comment>
   </data>
   <data name="RepairFailedWithCode" xml:space="preserve">
     <value>Repair failed with exit code: {0}</value>
@@ -3649,7 +3692,8 @@ An unlocalized JSON fragment will follow on another line.</comment>
   <data name="WINGET_CONFIG_ERROR_PROCESSOR_HASH_MISMATCH" xml:space="preserve">
     <value>The DSC processor hash provided does not match hash of the target file.</value>
   </data>
-  <data name="NoAdminUninstallForUserScopePackage" xml:space="preserve">
-    <value>The package installed for user scope cannot be uninstalled when running with administrator privileges.</value>
+  <data name="WINGET_CONFIG_ERROR_PROCESSOR_PATH_CHANGED" xml:space="preserve">
+    <value>The DSC processor path no longer refers to the file that was verified.</value>
+    <comment>An error message shown when the file that a configuration processor (DSC) executable path points to has been replaced or swapped after it was verified.</comment>
   </data>
 </root>

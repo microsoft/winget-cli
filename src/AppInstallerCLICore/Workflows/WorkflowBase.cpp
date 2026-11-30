@@ -12,10 +12,10 @@
 #include <winget/ManifestComparator.h>
 #include <winget/FileCache.h>
 #include <winget/ExperimentalFeature.h>
+#include <winget/Hash.h>
 #include <winget/ManifestYamlParser.h>
 #include <winget/Pin.h>
 #include <winget/PinningData.h>
-#include <AppInstallerSHA256.h>
 #include <winget/Runtime.h>
 #include <winget/PackageVersionSelection.h>
 #include <winget/IconExtraction.h>
@@ -46,6 +46,65 @@ namespace AppInstaller::CLI::Workflow
             {
                 return {};
             }
+        }
+
+        Execution::TableOutputBase GetMultiplePackageFoundResultTable(Execution::Context& context)
+        {
+            auto& searchResult = context.Get<Execution::Data::SearchResult>();
+
+            Execution::TableOutput<2> table(context.Reporter,
+                {
+                    Resource::String::SearchName,
+                    Resource::String::SearchId
+                });
+
+            for (size_t i = 0; i < searchResult.Matches.size(); ++i)
+            {
+                auto package = searchResult.Matches[i].Package;
+
+                table.OutputLine({
+                    package->GetProperty(PackageProperty::Name),
+                    package->GetProperty(PackageProperty::Id)
+                    });
+            }
+
+            return table;
+        }
+
+        Execution::TableOutputBase GetMultiplePackageFoundResultTableWithSource(Execution::Context& context)
+        {
+            auto& searchResult = context.Get<Execution::Data::SearchResult>();
+
+            Execution::TableOutput<3> table(context.Reporter,
+                {
+                    Resource::String::SearchName,
+                    Resource::String::SearchId,
+                    Resource::String::SearchSource
+                });
+
+            for (size_t i = 0; i < searchResult.Matches.size(); ++i)
+            {
+                auto package = searchResult.Matches[i].Package;
+
+                std::string sourceName;
+                auto available = package->GetAvailable();
+                if (!available.empty())
+                {
+                    auto source = available[0]->GetSource();
+                    if (source)
+                    {
+                        sourceName = source.GetDetails().Name;
+                    }
+                }
+
+                table.OutputLine({
+                    package->GetProperty(PackageProperty::Name),
+                    package->GetProperty(PackageProperty::Id),
+                    std::move(sourceName)
+                    });
+            }
+
+            return table;
         }
 
         void ReportIdentity(
@@ -892,9 +951,10 @@ namespace AppInstaller::CLI::Workflow
         {
             std::string_view query = args.GetArg(Execution::Args::Type::Query);
 
-            // Regardless of match type, always use an exact match for the system reference strings.
+            // Package family names use folded exact matching in the local index. Product codes
+            // must be case-insensitive for REST sources, which may preserve manifest casing.
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::PackageFamilyName, MatchType::Exact, query));
-            searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::ProductCode, MatchType::Exact, query));
+            searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::ProductCode, MatchType::CaseInsensitive, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Id, matchType, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Name, matchType, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Moniker, matchType, query));
@@ -1043,81 +1103,17 @@ namespace AppInstaller::CLI::Workflow
                     else
                     {
                         context.Reporter.Info() << std::endl << Resource::String::SearchFailureErrorListMatches << std::endl;
-                        context << ReportMultiplePackageFoundResultWithSource;
+                        auto table = GetMultiplePackageFoundResultTableWithSource(context);
+                        table.Complete();
+                        if (searchResult.Truncated)
+                        {
+                            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
+                        }
                     }
                 }
 
                 context.SetTerminationHR(overallHR);
             }
-        }
-    }
-
-    void ReportMultiplePackageFoundResult(Execution::Context& context)
-    {
-        auto& searchResult = context.Get<Execution::Data::SearchResult>();
-
-        Execution::TableOutput<2> table(context.Reporter,
-            {
-                Resource::String::SearchName,
-                Resource::String::SearchId
-            });
-
-        for (size_t i = 0; i < searchResult.Matches.size(); ++i)
-        {
-            auto package = searchResult.Matches[i].Package;
-
-            table.OutputLine({
-                package->GetProperty(PackageProperty::Name),
-                package->GetProperty(PackageProperty::Id)
-                });
-        }
-
-        table.Complete();
-
-        if (searchResult.Truncated)
-        {
-            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
-        }
-    }
-
-    void ReportMultiplePackageFoundResultWithSource(Execution::Context& context)
-    {
-        auto& searchResult = context.Get<Execution::Data::SearchResult>();
-
-        Execution::TableOutput<3> table(context.Reporter,
-            {
-                Resource::String::SearchName,
-                Resource::String::SearchId,
-                Resource::String::SearchSource
-            });
-
-        for (size_t i = 0; i < searchResult.Matches.size(); ++i)
-        {
-            auto package = searchResult.Matches[i].Package;
-
-            std::string sourceName;
-            auto available = package->GetAvailable();
-            if (!available.empty())
-            {
-                auto source = available[0]->GetSource();
-                if (source)
-                {
-                    sourceName = source.GetDetails().Name;
-                }
-            }
-
-            table.OutputLine({
-                package->GetProperty(PackageProperty::Name),
-                package->GetProperty(PackageProperty::Id),
-                std::move(sourceName)
-                });
-        }
-
-        table.Complete();
-
-        if (searchResult.Truncated)
-        {
-            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
         }
     }
 
@@ -1136,6 +1132,7 @@ namespace AppInstaller::CLI::Workflow
         // ensure that the count is 0 when using the arguments.
         int packagesWithUnknownVersionSkipped = 0;
         int packagesWithUserPinsSkipped = 0;
+        const bool ignoreUnknown = context.Args.Contains(Execution::Args::Type::IgnoreUnknown);
 
         auto &source = context.Get<Execution::Data::Source>();
         bool shouldShowSource = source.IsComposite() && source.GetAvailableSources().size() > 1;
@@ -1267,7 +1264,36 @@ namespace AppInstaller::CLI::Workflow
 
         if (lines.empty())
         {
-            context.Reporter.Info() << Resource::String::NoInstalledPackageFound << std::endl;
+            if (m_onlyShowUpgrades)
+            {
+                if (linesForExplicitUpgrade.empty() && linesForPins.empty() && (packagesWithUnknownVersionSkipped == 0 || ignoreUnknown) && packagesWithUserPinsSkipped == 0)
+                {
+                    bool hasPackageFilter =
+                        context.Args.Contains(Execution::Args::Type::Query) ||
+                        context.Args.Contains(Execution::Args::Type::Id) ||
+                        context.Args.Contains(Execution::Args::Type::Name) ||
+                        context.Args.Contains(Execution::Args::Type::Moniker) ||
+                        context.Args.Contains(Execution::Args::Type::Tag) ||
+                        context.Args.Contains(Execution::Args::Type::Command);
+
+                    if (packagesWithUnknownVersionSkipped > 0)
+                    {
+                        context.Reporter.Info() << Resource::String::UpdateNotApplicable << std::endl;
+                    }
+                    else if (hasPackageFilter)
+                    {
+                        context.Reporter.Info() << Resource::String::UpdateNoPackagesFound << std::endl;
+                    }
+                    else
+                    {
+                        context.Reporter.Info() << Resource::String::NoPackagesNeedUpdate << std::endl;
+                    }
+                }
+            }
+            else
+            {
+                context.Reporter.Info() << Resource::String::NoInstalledPackageFound << std::endl;
+            }
         }
         else
         {
@@ -1299,7 +1325,10 @@ namespace AppInstaller::CLI::Workflow
             if (packagesWithUnknownVersionSkipped > 0)
             {
                 AICLI_LOG(CLI, Info, << packagesWithUnknownVersionSkipped << " package(s) skipped due to unknown installed version");
-                context.Reporter.Info() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << std::endl;
+                if (!ignoreUnknown)
+                {
+                    context.Reporter.Info() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << std::endl;
+                }
             }
 
             if (packagesWithUserPinsSkipped > 0)
@@ -1358,8 +1387,7 @@ namespace AppInstaller::CLI::Workflow
                 m_operationType == OperationType::Repair || m_operationType == OperationType::Export;
 
             // Try limiting results to highest priority sources
-            if (searchResult.Matches.size() > 1 && !operationTargetsInstalled &&
-                ExperimentalFeature::IsEnabled(ExperimentalFeature::Feature::SourcePriority))
+            if (searchResult.Matches.size() > 1 && !operationTargetsInstalled)
             {
                 // Find the set of matches that have the highest priority
                 std::vector<ResultMatch> highestPriorityMatches;
@@ -1397,25 +1425,46 @@ namespace AppInstaller::CLI::Workflow
                 }
             }
 
+            size_t selectedIndex = 0;
             if (searchResult.Matches.size() > 1)
             {
                 Logging::Telemetry().LogMultiAppMatch();
 
-                if (operationTargetsInstalled)
+                auto table = operationTargetsInstalled ? GetMultiplePackageFoundResultTable(context) :
+                    GetMultiplePackageFoundResultTableWithSource(context);
+                bool selectionSupported = m_selectionBehavior == PackageSelectionBehavior::Prompt &&
+                    Settings::ExperimentalFeature::IsEnabled(Settings::ExperimentalFeature::Feature::InteractivePackageSelection);
+                std::optional<size_t> selection;
+                if (selectionSupported && !searchResult.Truncated)
                 {
-                    context.Reporter.Warn() << Resource::String::MultipleInstalledPackagesFound << std::endl;
-                    context << ReportMultiplePackageFoundResult;
+                    context << PromptForSelection(table, Resource::String::PackageSelectionTitle);
+                    AICLI_RETURN_IF_TERMINATED(context);
+                    selection = context.Get<Execution::Data::SelectedIndex>();
+                }
+
+                if (selection)
+                {
+                    selectedIndex = *selection;
+                    auto package = searchResult.Matches[selectedIndex].Package;
+                    context.Reporter.Info() << Resource::String::PackageSelectionSelected(package->GetProperty(PackageProperty::Name),
+                        package->GetProperty(PackageProperty::Id)) << std::endl;
                 }
                 else
                 {
-                    context.Reporter.Warn() << Resource::String::MultiplePackagesFound << std::endl;
-                    context << ReportMultiplePackageFoundResultWithSource;
+                    context.Reporter.Warn() << (operationTargetsInstalled ? Resource::String::MultipleInstalledPackagesFound :
+                        Resource::String::MultiplePackagesFound) << std::endl;
+                    table.Complete();
+                    if (searchResult.Truncated)
+                    {
+                        context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
+                    }
+                    context.Reporter.Info() << (m_operationType == OperationType::Export ?
+                        Resource::String::PackageSelectionRefineForExport : Resource::String::PackageSelectionRefine) << std::endl;
+                    AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_MULTIPLE_APPLICATIONS_FOUND);
                 }
-
-                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_MULTIPLE_APPLICATIONS_FOUND);
             }
 
-            std::shared_ptr<ICompositePackage> package = searchResult.Matches.at(0).Package;
+            std::shared_ptr<ICompositePackage> package = searchResult.Matches.at(selectedIndex).Package;
             Logging::Telemetry().LogAppFound(package->GetProperty(PackageProperty::Name), package->GetProperty(PackageProperty::Id));
 
             context.Add<Execution::Data::Package>(std::move(package));
@@ -1710,6 +1759,30 @@ namespace AppInstaller::CLI::Workflow
         {
             context.Reporter.Error() << Resource::String::CommandRequiresAdmin;
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_COMMAND_REQUIRES_ADMIN);
+        }
+    }
+
+    void EnsureNotRunningWithNonDefaultFullToken(Execution::Context& context)
+    {
+        if (Runtime::IsRunningWithNonDefaultFullToken())
+        {
+            Runtime::LogTokenDiagnostics();
+            context.Reporter.Error() << Resource::String::AdminContextActionProhibited << std::endl;
+            AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED);
+        }
+    }
+
+    void EnsureSupportForInstalledPackageOperation(Execution::Context& context)
+    {
+        const auto& installedVersion = context.Get<Execution::Data::InstalledPackageVersion>();
+        THROW_HR_IF(E_UNEXPECTED, !installedVersion);
+        auto metadata = installedVersion->GetMetadata();
+        const auto scope = Manifest::ConvertToScopeEnum(metadata[PackageVersionMetadata::InstalledScope]);
+        const auto installedType = Manifest::ConvertToInstallerTypeEnum(metadata[PackageVersionMetadata::InstalledType]);
+
+        if (scope == Manifest::ScopeEnum::User && Manifest::InstallerDataWritableUnelevatedForUserScope(installedType))
+        {
+            context << EnsureNotRunningWithNonDefaultFullToken;
         }
     }
 

@@ -87,6 +87,12 @@ namespace AppInstaller::CLI::Workflow
     // Outputs: None
     void EnsureRunningAsAdminForMachineScopeInstall(Execution::Context& context);
 
+    // Preserves installed metadata and uninstalls the previous package, clearing update mode on success.
+    // Required Args: None
+    // Inputs: InstalledPackageVersion
+    // Outputs: UninstalledPackageMetadata
+    void UninstallPreviousPackage(Execution::Context& context);
+
     // Composite flow that chooses what to do based on the installer type.
     // Required Args: None
     // Inputs: Installer, InstallerPath
@@ -159,6 +165,12 @@ namespace AppInstaller::CLI::Workflow
     // Inputs: Manifest, Installer
     // Outputs: None
     void DownloadPackageDependencies(Execution::Context& context);
+
+    // Successfully terminates the context if only the dependencies were requested to be installed.
+    // Required Args: None
+    // Inputs: None
+    // Outputs: None
+    void CheckForOnlyDependencies(Execution::Context& context);
 
     // Installs a single package. This also does the reporting, user interaction, and installer download
     // for single-package installation.

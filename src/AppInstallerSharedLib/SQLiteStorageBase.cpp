@@ -4,11 +4,14 @@
 #include "Public/winget/SQLiteStorageBase.h"
 #include "Public/winget/SQLiteMetadataTable.h"
 #include "AppInstallerDateTime.h"
+#include "AppInstallerLanguageUtilities.h"
 
 namespace AppInstaller::SQLite
 {
     namespace
     {
+        constexpr std::wstring_view s_SQLiteFileSuffixes[] = { L"", L"-journal", L"-wal", L"-shm" };
+
         static char const* const GetOpenDispositionString(SQLiteStorageBase::OpenDisposition disposition)
         {
             switch (disposition)
@@ -39,8 +42,20 @@ namespace AppInstaller::SQLite
         }
     }
 
-    // One method for converting open disposition to proper open disposition
-    // another method for obtaining the right flags
+    SQLiteStorageBase& SQLiteStorageBase::operator=(SQLiteStorageBase&& other) noexcept
+    {
+        if (this != &other)
+        {
+            // Release the old connection before deleting any of its backing files.
+            m_dbconn = std::move(other.m_dbconn);
+            m_files = std::move(other.m_files);
+            m_version = std::move(other.m_version);
+            m_interfaceLock = std::move(other.m_interfaceLock);
+        }
+
+        return *this;
+    }
+
     void SQLiteStorageBase::SetLastWriteTime()
     {
         MetadataTable::SetNamedValue(m_dbconn, s_MetadataValueName_LastWriteTime, Utility::GetCurrentUnixEpoch());
@@ -61,14 +76,12 @@ namespace AppInstaller::SQLite
 
     void SQLiteStorageBase::RenameSQLiteDatabase(const std::filesystem::path& source, const std::filesystem::path& destination, bool overwrite)
     {
-        auto fileSuffixes = { L"", L"-journal", L"-wal" };
-
         THROW_WIN32_IF(ERROR_FILE_NOT_FOUND, !std::filesystem::exists(source));
         THROW_WIN32_IF(ERROR_DIRECTORY, std::filesystem::is_directory(source));
 
         if (overwrite)
         {
-            for (const auto& suffix : fileSuffixes)
+            for (const auto& suffix : s_SQLiteFileSuffixes)
             {
                 std::filesystem::path target = AddSuffix(destination, suffix);
 
@@ -79,7 +92,7 @@ namespace AppInstaller::SQLite
             }
         }
 
-        for (const auto& suffix : fileSuffixes)
+        for (const auto& suffix : s_SQLiteFileSuffixes)
         {
             std::filesystem::path target = AddSuffix(source, suffix);
 
@@ -90,68 +103,32 @@ namespace AppInstaller::SQLite
         }
     }
 
-    SQLiteStorageBase::SQLiteStorageBase(const std::string& filePath, OpenDisposition disposition, Utility::ManagedFile&& file) :
-        m_indexFile(std::move(file))
+    void SQLiteStorageBase::DeleteSQLiteDatabase(const std::filesystem::path& path)
     {
-        AICLI_LOG(Repo, Info, << "Opening database for " << GetOpenDispositionString(disposition) << " at '" << filePath << "'");
-        switch (disposition)
+        THROW_HR_IF(E_INVALIDARG, path.empty());
+
+        for (const auto& suffix : s_SQLiteFileSuffixes)
         {
-        case OpenDisposition::Read:
-            m_dbconn = SQLite::Connection::Create(filePath, SQLite::Connection::OpenDisposition::ReadOnly, SQLite::Connection::OpenFlags::None);
-            break;
-        case OpenDisposition::ReadWrite:
-            m_dbconn = SQLite::Connection::Create(filePath, SQLite::Connection::OpenDisposition::ReadWrite, SQLite::Connection::OpenFlags::None);
-            break;
-        case OpenDisposition::Immutable:
-        {
-            // Following the algorithm set forth at https://sqlite.org/uri.html [3.1] to convert to a URI path
-            // The execution order builds out the string so that it shouldn't require any moves (other than growing)
-            std::string target;
-            // Add an 'arbitrary' growth size to prevent the majority of needing to grow (adding 'file:/' and '?immutable=1')
-            target.reserve(filePath.size() + 20);
-
-            target += "file:";
-
-            bool wasLastCharSlash = false;
-
-            if (filePath.size() >= 2 && filePath[1] == ':' &&
-                ((filePath[0] >= 'a' && filePath[0] <= 'z') ||
-                    (filePath[0] >= 'A' && filePath[0] <= 'Z')))
-            {
-                target += '/';
-                wasLastCharSlash = true;
-            }
-
-            for (char c : filePath)
-            {
-                bool wasThisCharSlash = false;
-                switch (c)
-                {
-                case '?': target += "%3f"; break;
-                case '#': target += "%23"; break;
-                case '\\':
-                case '/':
-                {
-                    wasThisCharSlash = true;
-                    if (!wasLastCharSlash)
-                    {
-                        target += '/';
-                    }
-                    break;
-                }
-                default: target += c; break;
-                }
-
-                wasLastCharSlash = wasThisCharSlash;
-            }
-
-            target += "?immutable=1";
-            m_dbconn = SQLite::Connection::Create(filePath, SQLite::Connection::OpenDisposition::ReadOnly, SQLite::Connection::OpenFlags::Uri);
-            break;
+            std::filesystem::remove(AddSuffix(path, suffix));
         }
-        default:
-            THROW_HR(E_UNEXPECTED);
-        }
+    }
+
+    SQLiteStorageBase::SQLiteStorageBase(const std::string& filePath, OpenDisposition disposition, Utility::ManagedFile&& file) :
+        SQLiteStorageBase(DatabaseSpecifier{ filePath, disposition }, std::move(file))
+    {
+    }
+
+    SQLiteStorageBase::SQLiteStorageBase(const DatabaseSpecifier& specifier, Utility::ManagedFile&& file) :
+        SQLiteStorageBase(specifier, InitializeFromMoveOnly<std::vector<Utility::ManagedFile>>({ std::move(file) }))
+    {
+    }
+
+    SQLiteStorageBase::SQLiteStorageBase(const DatabaseSpecifier& specifier, std::vector<Utility::ManagedFile>&& files) :
+        m_files(std::move(files))
+    {
+        AICLI_LOG(Repo, Info, << "Opening database for " << GetOpenDispositionString(specifier.Disposition()) << " at '" << specifier.Path() << "'");
+
+        m_dbconn = SQLite::Connection::Create(specifier);
 
         m_version = Version::GetSchemaVersion(m_dbconn);
     }

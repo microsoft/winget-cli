@@ -170,6 +170,7 @@ namespace AppInstallerCLIE2ETests.Helpers
                         Name = Path.Combine(Constants.FontFileName, Constants.FontFileName),
                         Input = testParams.FontPath,
                         HashToken = "<FONTHASH>",
+                        SkipSignature = true, // same fix as microsoft/winget-cli#6261 where TTF is not a valid type to be signed
                     },
                 },
                 DynamicInstallers = new ()
@@ -190,6 +191,20 @@ namespace AppInstallerCLIE2ETests.Helpers
                 Signature = new ()
                 {
                     CertFile = testParams.PackageCertificatePath,
+                },
+                Delta = new ()
+                {
+                    RelativeDirectory = Constants.DeltaTestSourceDirectory,
+                    IdentityName = Constants.DeltaTestSourceIdentityName,
+                    DeltaIdentityName = Constants.DeltaTestSourceDeltaIdentityName,
+                    BaselineIdentityName = Constants.DeltaTestSourceBaselineIdentityName,
+                    Version = Constants.DeltaTestSourceVersion,
+                    BaselineVersion = Constants.DeltaTestSourceBaselineVersion,
+                    BaselineRelativePath = Constants.DeltaTestSourceBaselineRelativePath,
+                    ManifestsNotInBaseline = new ()
+                    {
+                        Constants.DeltaOnlyManifestFileName,
+                    },
                 },
             };
 

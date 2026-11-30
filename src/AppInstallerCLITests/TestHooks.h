@@ -4,6 +4,7 @@
 #include "TestSettings.h"
 
 #include <SourceFactory.h>
+#include <Microsoft/PreIndexed/PackageStore.h>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -35,6 +36,7 @@ namespace AppInstaller
         void TestHook_SetPathOverride(PathName target, const Filesystem::PathDetails& details);
         void TestHook_ClearPathOverrides();
         void TestHook_SetIsRunningWithNonDefaultFullToken_Override(bool* value);
+        void TestHook_SetIsRunningAsInteractiveUser_Override(bool* value);
     }
 
     namespace Repository
@@ -55,6 +57,12 @@ namespace AppInstaller
         void TestHook_SetGetFontRegistryRootFunc(GetFontRegistryRootFunc value);
     }
 
+    namespace Repository::Microsoft::PreIndexed
+    {
+        void TestHook_SetSourcePackageTrustValidation_Override(bool* result);
+        void TestHook_SetDeployedPackageStore_Override(std::function<std::unique_ptr<IPackageStore>(const SourceDetails&)>* value);
+    }
+
     namespace Logging
     {
         void TestHook_SetTelemetryOverride(std::shared_ptr<TelemetryTraceLogger> ttl);
@@ -69,16 +77,21 @@ namespace AppInstaller
     namespace Filesystem
     {
         void TestHook_SetCreateSymlinkResult_Override(bool* status);
+        void TestHook_SetIsSameVolume_Override(bool* result);
     }
 
     namespace Archive
     {
         void TestHook_SetScanArchiveResult_Override(bool* status);
+        void TestHook_SetScanArchiveCalled_Signal(bool* status);
     }
 
     namespace CLI::Execution
     {
         void TestHook_SetConsoleWidth_Override(std::optional<size_t>* value);
+
+        using ReadConsoleFunction = std::function<BOOL(wchar_t*, DWORD, DWORD*)>;
+        void TestHook_SetReadConsole_Override(ReadConsoleFunction* value);
     }
 
     namespace CLI::Workflow
@@ -118,6 +131,17 @@ namespace AppInstaller
             DownloadType type,
             IProgressCallback& progress,
             std::optional<DownloadInfo> info)>* value);
+
+        void SetDODownloadResult_Function_Override(std::function<DownloadResult(
+            const std::string& url,
+            const std::filesystem::path& dest,
+            IProgressCallback& progress,
+            std::optional<DownloadInfo> info)>* value);
+
+        std::string ApplyAuthenticatedRedirectPolicyForTest(
+            std::string_view currentUrl,
+            std::string_view location,
+            std::vector<DownloadRequestHeader>& requestHeaders);
     }
 }
 
@@ -153,6 +177,85 @@ namespace TestHook
 
     private:
         bool m_status;
+    };
+
+    struct SetScanArchiveCalled_Signal
+    {
+        SetScanArchiveCalled_Signal()
+        {
+            AppInstaller::Archive::TestHook_SetScanArchiveCalled_Signal(&m_status);
+        }
+
+        ~SetScanArchiveCalled_Signal()
+        {
+            AppInstaller::Archive::TestHook_SetScanArchiveCalled_Signal(nullptr);
+        }
+
+        bool WasCalled() const
+        {
+            return m_status;
+        }
+
+    private:
+        bool m_status = false;
+    };
+
+    // Makes every source package validate as trusted, so that the pre-indexed stores can be driven
+    // against packages built by the test rather than against signed test data.
+    struct SetSourcePackageTrustValidation_Override
+    {
+        SetSourcePackageTrustValidation_Override(bool status = true) : m_status(status)
+        {
+            AppInstaller::Repository::Microsoft::PreIndexed::TestHook_SetSourcePackageTrustValidation_Override(&m_status);
+        }
+
+        ~SetSourcePackageTrustValidation_Override()
+        {
+            AppInstaller::Repository::Microsoft::PreIndexed::TestHook_SetSourcePackageTrustValidation_Override(nullptr);
+        }
+
+    private:
+        bool m_status;
+    };
+
+    // Takes the place of the deployed package store.
+    struct SetDeployedPackageStore_Override
+    {
+        using Factory = std::function<std::unique_ptr<AppInstaller::Repository::Microsoft::PreIndexed::IPackageStore>(const AppInstaller::Repository::SourceDetails&)>;
+
+        SetDeployedPackageStore_Override(Factory factory) : m_factory(std::move(factory))
+        {
+            AppInstaller::Repository::Microsoft::PreIndexed::TestHook_SetDeployedPackageStore_Override(&m_factory);
+        }
+
+        ~SetDeployedPackageStore_Override()
+        {
+            AppInstaller::Repository::Microsoft::PreIndexed::TestHook_SetDeployedPackageStore_Override(nullptr);
+        }
+
+    private:
+        Factory m_factory;
+    };
+
+    // Whether the process appears to be running for an interactively logged on user.
+    struct SetIsRunningAsInteractiveUser_Override
+    {
+        SetIsRunningAsInteractiveUser_Override(bool value) : m_value(value)
+        {
+            AppInstaller::Runtime::TestHook_SetIsRunningAsInteractiveUser_Override(&m_value);
+        }
+
+        ~SetIsRunningAsInteractiveUser_Override()
+        {
+            AppInstaller::Runtime::TestHook_SetIsRunningAsInteractiveUser_Override(nullptr);
+        }
+
+        // The point of most of these tests is what happens when this changes, so it is settable
+        // rather than requiring a new scope.
+        void Set(bool value) { m_value = value; }
+
+    private:
+        bool m_value;
     };
 
     struct SetPinningIndex_Override
@@ -370,6 +473,30 @@ namespace TestHook
             std::optional<AppInstaller::Utility::DownloadInfo> info)> m_downloadFunction;
     };
 
+    struct SetDODownloadResult_Function_Override
+    {
+        SetDODownloadResult_Function_Override(std::function<AppInstaller::Utility::DownloadResult(
+            const std::string& url,
+            const std::filesystem::path& dest,
+            AppInstaller::IProgressCallback& progress,
+            std::optional<AppInstaller::Utility::DownloadInfo> info)> value) : m_downloadFunction(std::move(value))
+        {
+            AppInstaller::Utility::TestHooks::SetDODownloadResult_Function_Override(&m_downloadFunction);
+        }
+
+        ~SetDODownloadResult_Function_Override()
+        {
+            AppInstaller::Utility::TestHooks::SetDODownloadResult_Function_Override(nullptr);
+        }
+
+    private:
+        std::function<AppInstaller::Utility::DownloadResult(
+            const std::string& url,
+            const std::filesystem::path& dest,
+            AppInstaller::IProgressCallback& progress,
+            std::optional<AppInstaller::Utility::DownloadInfo> info)> m_downloadFunction;
+    };
+
     struct SetConsoleWidth_Override
     {
         // Pass std::nullopt to simulate no console (redirected output);
@@ -386,6 +513,22 @@ namespace TestHook
 
     private:
         std::optional<size_t> m_width;
+    };
+
+    struct SetReadConsole_Override
+    {
+        SetReadConsole_Override(AppInstaller::CLI::Execution::ReadConsoleFunction function) : m_function(std::move(function))
+        {
+            AppInstaller::CLI::Execution::TestHook_SetReadConsole_Override(&m_function);
+        }
+
+        ~SetReadConsole_Override()
+        {
+            AppInstaller::CLI::Execution::TestHook_SetReadConsole_Override(nullptr);
+        }
+
+    private:
+        AppInstaller::CLI::Execution::ReadConsoleFunction m_function;
     };
 
     struct SetGetFontRegistryRoot_Override
@@ -434,9 +577,11 @@ namespace TestHook
 
     struct SetSingleExperimentalFeature_Override
     {
-        SetSingleExperimentalFeature_Override(AppInstaller::Settings::ExperimentalFeature::Feature feature)
+        // Forcing a feature off matters as much as forcing it on, so that a test of the behavior
+        // behind a disabled feature does not depend on the settings of the machine running it.
+        SetSingleExperimentalFeature_Override(AppInstaller::Settings::ExperimentalFeature::Feature feature, bool enabled = true)
         {
-            m_overrides[feature] = true;
+            m_overrides[feature] = enabled;
             AppInstaller::Settings::SetExperimentalFeatureOverride(&m_overrides);
         }
 

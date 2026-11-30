@@ -64,7 +64,7 @@
     <Filter Include="TestData\MultiFileManifestV1_28">
       <UniqueIdentifier>{0e5f9ff4-6f22-46eb-8538-1c560a008f06}</UniqueIdentifier>
     </Filter>
-    <Filter Include="TestData\MultiFileManifestV1_30">
+    <Filter Include="TestData\MultiFileManifestV1_31">
       <UniqueIdentifier>{06dc4136-685f-4ed2-b54b-565863e95fb2}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
@@ -79,6 +79,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="TestHooks.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TestMsixPackage.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="TestSource.h">
@@ -99,8 +102,14 @@
     <ClInclude Include="TestConfiguration.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SQLiteIndexTestCommon.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="PackageObjectAccess.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="pch.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -111,6 +120,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="TestCommon.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TestMsixPackage.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="TestSource.cpp">
@@ -162,6 +174,9 @@
       <Filter>Source Files\Common</Filter>
     </ClCompile>
     <ClCompile Include="LanguageUtilities.cpp">
+      <Filter>Source Files\Common</Filter>
+    </ClCompile>
+    <ClCompile Include="Locale.cpp">
       <Filter>Source Files\Common</Filter>
     </ClCompile>
     <ClCompile Include="MSStoreDownloadFlow.cpp">
@@ -317,6 +332,9 @@
     <ClCompile Include="SourceFlow.cpp">
       <Filter>Source Files\CLI</Filter>
     </ClCompile>
+    <ClCompile Include="WorkflowBase.cpp">
+      <Filter>Source Files\CLI</Filter>
+    </ClCompile>
     <ClCompile Include="WorkflowCommon.cpp">
       <Filter>Source Files\CLI</Filter>
     </ClCompile>
@@ -416,8 +434,20 @@
     <ClCompile Include="FileLogger.cpp">
       <Filter>Source Files\Common</Filter>
     </ClCompile>
+    <ClCompile Include="Logging.cpp">
+      <Filter>Source Files\Common</Filter>
+    </ClCompile>
     <ClCompile Include="MatchCriteriaResolver.cpp">
       <Filter>Source Files\Repository</Filter>
+    </ClCompile>
+    <ClCompile Include="SQLiteIndexTestCommon.cpp">
+      <Filter>Source Files\Repository</Filter>
+    </ClCompile>
+    <ClCompile Include="SQLiteIndexDelta.cpp">
+      <Filter>Source Files\Repository</Filter>
+    </ClCompile>
+    <ClCompile Include="RepairFlow.cpp">
+      <Filter>Source Files\CLI</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -645,6 +675,9 @@
     <CopyFileToFolders Include="TestData\Manifest-Good-DefaultExpectedReturnCodeInInstallerSuccessCodes.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="TestData\Manifest-Good-InstallerUrl-BlockScalar.yaml">
+      <Filter>TestData</Filter>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\Manifest-Good-InstallerTypeExeRoot-Silent.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
@@ -799,6 +832,9 @@
       <Filter>TestData</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\UpdateFlowTest_Exe.yaml">
+      <Filter>TestData</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="TestData\UpdateFlowTest_Exe_MachineScope.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\UpdateFlowTest_Exe_ARPInstallerType.yaml">
@@ -1182,17 +1218,17 @@
     <CopyFileToFolders Include="TestData\MultiFileManifestV1_28\ManifestV1_28-MultiFile-Version.yaml">
       <Filter>TestData\MultiFileManifestV1_28</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\MultiFileManifestV1_30\ManifestV1_30-MultiFile-DefaultLocale.yaml">
-      <Filter>TestData\MultiFileManifestV1_30</Filter>
+    <CopyFileToFolders Include="TestData\MultiFileManifestV1_31\ManifestV1_31-MultiFile-DefaultLocale.yaml">
+      <Filter>TestData\MultiFileManifestV1_31</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\MultiFileManifestV1_30\ManifestV1_30-MultiFile-Installer.yaml">
-      <Filter>TestData\MultiFileManifestV1_30</Filter>
+    <CopyFileToFolders Include="TestData\MultiFileManifestV1_31\ManifestV1_31-MultiFile-Installer.yaml">
+      <Filter>TestData\MultiFileManifestV1_31</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\MultiFileManifestV1_30\ManifestV1_30-MultiFile-Locale.yaml">
-      <Filter>TestData\MultiFileManifestV1_30</Filter>
+    <CopyFileToFolders Include="TestData\MultiFileManifestV1_31\ManifestV1_31-MultiFile-Locale.yaml">
+      <Filter>TestData\MultiFileManifestV1_31</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\MultiFileManifestV1_30\ManifestV1_30-MultiFile-Version.yaml">
-      <Filter>TestData\MultiFileManifestV1_30</Filter>
+    <CopyFileToFolders Include="TestData\MultiFileManifestV1_31\ManifestV1_31-MultiFile-Version.yaml">
+      <Filter>TestData\MultiFileManifestV1_31</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\Manifest-MSIX-in-AppsAndFeatures.yaml">
       <Filter>TestData</Filter>
@@ -1206,10 +1242,10 @@
     <CopyFileToFolders Include="TestData\ManifestV1_28-Singleton.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\ManifestV1_30-PowerShellDSC.yaml">
+    <CopyFileToFolders Include="TestData\ManifestV1_31-PowerShellDSC.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="TestData\ManifestV1_30-Singleton.yaml">
+    <CopyFileToFolders Include="TestData\ManifestV1_31-Singleton.yaml">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\Manifest-Bad-InvalidWindowsFeatureName.yaml">

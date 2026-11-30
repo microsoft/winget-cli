@@ -15,15 +15,6 @@ namespace AppInstallerCLIE2ETests
     public class SourceCommand : BaseCommand
     {
         /// <summary>
-        /// One time set up.
-        /// </summary>
-        [OneTimeSetUp]
-        public void OneTimeSetup()
-        {
-            WinGetSettingsHelper.ConfigureFeature("sourcePriority", true);
-        }
-
-        /// <summary>
         /// Test set up.
         /// </summary>
         [SetUp]
@@ -46,6 +37,31 @@ namespace AppInstallerCLIE2ETests
             Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
             Assert.That(result.StdOut, Does.Contain("Done"));
             TestCommon.RunAICLICommand("source remove", $"-n SourceTest");
+        }
+
+        /// <summary>
+        /// Test that a source whose agreements identifier changed without declaring any agreements is used without
+        /// requiring acceptance, as there is nothing to accept.
+        /// </summary>
+        [Test]
+        public void SourceWithEmptyAgreements_NotPrompted()
+        {
+            var agreementsSource = new AgreementsRestSource("TestEmptyAgreementsRestSource");
+
+            try
+            {
+                agreementsSource.AddWithUnacceptedAgreements();
+                agreementsSource.WriteInformation("AgreementsV3", requiresMarket: false, includeAgreements: false);
+
+                // Only the agreements outcome is checked, not the search results.
+                var result = TestCommon.RunAICLICommand("search", $"TestPackage -s {agreementsSource.Name} --disable-interactivity");
+                Assert.That(result.ExitCode, Is.Not.EqualTo(Constants.ErrorCode.ERROR_SOURCE_AGREEMENTS_NOT_ACCEPTED), result.StdOut);
+                Assert.That(result.StdOut, Does.Not.Contain("requires that you view the following agreements"));
+            }
+            finally
+            {
+                agreementsSource.Remove();
+            }
         }
 
         /// <summary>

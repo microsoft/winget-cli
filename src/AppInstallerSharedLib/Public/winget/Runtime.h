@@ -43,6 +43,9 @@ namespace AppInstaller::Runtime
     // Determines whether the process is running with administrator or system privileges.
     bool IsRunningAsAdminOrSystem();
 
+    // Determines whether the process is running for an interactively logged on user.
+    bool IsRunningAsInteractiveUser();
+
     // Determines whether the current token can be elevated.
     // This only returns true for tokens that are TokenElevationTypeLimited.
     // Thus, it will only be true if:
@@ -58,6 +61,9 @@ namespace AppInstaller::Runtime
     //  2. the user is in the Administrators group
     //  3. the token is elevated
     bool IsRunningWithNonDefaultFullToken();
+
+    // Logs elevation and integrity information for the process and effective thread tokens.
+    void LogTokenDiagnostics();
 
     // Determines if the given amount of stack bytes are available.
     // If the answer cannot be determined properly, the return value will be `false`.

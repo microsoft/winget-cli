@@ -105,6 +105,7 @@ namespace AppInstaller::CLI::Execution
             // Upgrade command
             All, // Used in Update command to update all installed packages to latest
             IncludeUnknown, // Used in Upgrade command to allow upgrades of packages with unknown versions
+            IgnoreUnknown, // Suppresses notices about skipped packages with unknown versions
             IncludePinned, // Used in Upgrade command to allow upgrades to pinned packages (only for pinning type of pins)
             UninstallPrevious, // Used in Upgrade command to override the default manifest behavior to UninstallPrevious
 
@@ -176,6 +177,7 @@ namespace AppInstaller::CLI::Execution
             DisableInteractivity, // Disable interactive prompts
             Wait, // Prompts the user to press any key before exiting
             OpenLogs, // Opens the default logs directory after executing the command
+            OutputLocale, // Overrides the language used for winget's own output strings
             Force, // Forces the execution of the workflow with non security related issues
             OutputFile,
             Correlation,
