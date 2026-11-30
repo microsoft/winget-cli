@@ -468,7 +468,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_0
                 for (MatchType match : GetDefaultMatchTypeOrder(include.Type))
                 {
                     include.Type = match;
-                    for (const auto& alternative : GetSearchAlternatives(include))
+                    for (const auto& alternative : GetExpandedSearchFilters(include))
                     {
                         resultsTable->SearchOnField(alternative);
                     }
@@ -489,7 +489,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_0
             for (MatchType match : GetDefaultMatchTypeOrder(filter.Type))
             {
                 filter.Type = match;
-                for (const auto& alternative : GetSearchAlternatives(filter))
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
                 {
                     resultsTable->SearchOnField(alternative);
                 }
@@ -512,7 +512,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_0
             for (MatchType match : GetDefaultMatchTypeOrder(filter.Type))
             {
                 filter.Type = match;
-                for (const auto& alternative : GetSearchAlternatives(filter))
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
                 {
                     resultsTable->FilterOnField(alternative);
                 }
@@ -637,7 +637,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_0
             for (auto field : { PackageMatchField::Id, PackageMatchField::Name, PackageMatchField::Moniker, PackageMatchField::Command, PackageMatchField::Tag })
             {
                 filter.Field = field;
-                for (const auto& alternative : GetSearchAlternatives(filter))
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
                 {
                     resultsTable.SearchOnField(alternative);
                 }
@@ -645,7 +645,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_0
         }
     }
 
-    std::vector<PackageMatchFilter> Interface::GetSearchAlternatives(const PackageMatchFilter& filter) const
+    std::vector<PackageMatchFilter> Interface::GetExpandedSearchFilters(const PackageMatchFilter& filter) const
     {
         return { filter };
     }

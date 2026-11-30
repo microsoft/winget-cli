@@ -73,11 +73,6 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
 
     void SearchResultsTable::SearchOnField(const PackageMatchFilter& filter)
     {
-        SearchOnFieldInternal(filter);
-    }
-
-    void SearchResultsTable::SearchOnFieldInternal(const PackageMatchFilter& filter)
-    {
         using namespace SQLite::Builder;
 
         int sortOrdinal = m_sortOrdinalValue++;
@@ -148,11 +143,6 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
     }
 
     void SearchResultsTable::FilterOnField(const PackageMatchFilter& filter)
-    {
-        FilterOnFieldInternal(filter);
-    }
-
-    void SearchResultsTable::FilterOnFieldInternal(const PackageMatchFilter& filter)
     {
         using namespace SQLite::Builder;
 

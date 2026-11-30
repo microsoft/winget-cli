@@ -270,7 +270,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_2
         return std::make_unique<V1_2::SearchResultsTable>(connection);
     }
 
-    std::vector<PackageMatchFilter> Interface::GetSearchAlternatives(const PackageMatchFilter& filter) const
+    std::vector<PackageMatchFilter> Interface::GetExpandedSearchFilters(const PackageMatchFilter& filter) const
     {
         std::vector<PackageMatchFilter> result{ filter };
         if (filter.Field == PackageMatchField::Name && filter.Type != MatchType::Exact)
