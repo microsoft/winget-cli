@@ -93,7 +93,7 @@ namespace AppInstaller::CLI::Workflow
         {
             std::filesystem::path nestedInstallerPath = targetInstallerPath / nestedInstallerFile.RelativeFilePath.get();
 
-            if (Filesystem::PathEscapesBaseDirectory(nestedInstallerFile.RelativeFilePath.string()))
+            if (Filesystem::PathEscapesBaseDirectory(nestedInstallerFile.RelativeFilePath.get()))
             {
                 AICLI_LOG(CLI, Error, << "Path points to a location outside of the install directory: " << nestedInstallerPath);
                 context.Reporter.Error() << Resource::String::InvalidPathToNestedInstaller << std::endl;

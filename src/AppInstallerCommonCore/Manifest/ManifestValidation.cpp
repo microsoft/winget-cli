@@ -465,7 +465,7 @@ namespace AppInstaller::Manifest
                     }
 
                     // Check that the relative file path does not escape base directory.
-                    if (AppInstaller::Filesystem::PathEscapesBaseDirectory(relativeFilePathUtf8))
+                    if (AppInstaller::Filesystem::PathEscapesBaseDirectory(relativeFilePath))
                     {
                         resultErrors.emplace_back(ManifestError::RelativeFilePathEscapesDirectory, "RelativeFilePath");
                     }
