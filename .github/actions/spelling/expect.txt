@@ -391,6 +391,8 @@ NBLGGH
 ncalrpc
 ncreate
 NESTEDINSTALLER
+NESTEDZIP
+NESTEDZIPHASH
 netlify
 NETSDK
 Newtonsoft
@@ -444,6 +446,7 @@ packageinuse
 packageinusebyapplication
 PACL
 packagefeedproxy
+Parallelizable
 PARAMETERMAP
 pathparts
 pathtree
@@ -597,6 +600,7 @@ STARTUPINFOEX
 STDMETHODCALLTYPE
 storeapps
 storeorigin
+strasse
 STRRET
 stylecop
 subauthority
