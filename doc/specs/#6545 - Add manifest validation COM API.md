@@ -11,10 +11,10 @@ For [#6545](https://github.com/microsoft/winget-cli/issues/6545)
 
 ## Abstract
 
-This specification adds a Windows Package Manager COM API for validating a manifest file or a
-directory containing a multi-file manifest. The API uses the same manifest parser and validation
-rules as `winget validate`, while returning structured diagnostics that applications can inspect
-without parsing command-line output.
+This specification adds a Windows Package Manager COM API for validating caller-supplied manifest
+content, including multi-file manifests. The API uses the same manifest parser and validation rules
+as `winget validate`, while returning structured diagnostics that applications can inspect without
+parsing command-line output.
 
 The API is introduced in a new version of the
 `Microsoft.Management.Deployment.WindowsPackageManagerContract`. It also exposes full, partial, and
@@ -39,13 +39,13 @@ react to warnings without parsing localized console text.
 
 The API validates:
 
-- A path to one YAML manifest file.
-- A path to a directory containing the files for one multi-file manifest.
+- YAML content for one manifest or the individual documents of a multi-file manifest.
 - The manifest structure and values selected by the requested validation mode.
 
 The API does not:
 
 - Return the parsed manifest.
+- Open files or enumerate directories on behalf of the caller.
 - Return or display dependency information.
 - Download or inspect installer payloads.
 - Add or change a `winget validate` command-line option.
@@ -98,6 +98,19 @@ namespace Microsoft.Management.Deployment
         Error,
     };
 
+    /// One caller-supplied YAML manifest document.
+    [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, <new contract version>)]
+    runtimeclass ManifestValidationInput
+    {
+        ManifestValidationInput();
+
+        /// YAML content, including any schema header.
+        String Content;
+
+        /// Optional document identifier for diagnostics; never interpreted as a filesystem path.
+        String DocumentName;
+    };
+
     /// Options for manifest validation.
     [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, <new contract version>)]
     runtimeclass ValidationOptions
@@ -127,7 +140,7 @@ namespace Microsoft.Management.Deployment
         /// A stable, non-localized identifier for the issue.
         String Code { get; };
 
-        /// A human-readable, localized description of the issue.
+        /// A human-readable description of the issue; localization is not guaranteed.
         String Message { get; };
 
         /// The severity of the issue.
@@ -139,8 +152,8 @@ namespace Microsoft.Management.Deployment
         /// The value associated with the issue, if available.
         String Value { get; };
 
-        /// The source file name associated with the issue, if available.
-        String FileName { get; };
+        /// The caller-supplied source label associated with the issue, if available.
+        String DocumentName { get; };
 
         /// The 1-based source line, or 0 when it is not available.
         UInt64 Line { get; };
@@ -168,34 +181,52 @@ namespace Microsoft.Management.Deployment
     {
         [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, <new contract version>)]
         {
-            /// Validates a manifest file or a directory containing a multi-file manifest.
-            ManifestValidationResult ValidateManifest(String manifestPath, ValidationOptions options);
+            /// Validates caller-supplied manifest documents.
+            ManifestValidationResult ValidateManifest(
+                Windows.Foundation.Collections.IVectorView<ManifestValidationInput> manifests,
+                ValidationOptions options);
         }
     };
 }
 ```
 
-The IDL `declare` block will include `IVector<ManifestValidationIssue>` and
-`IVectorView<ManifestValidationIssue>` so the issue collection can be marshalled.
+The IDL `declare` block will include `IVector<ManifestValidationInput>`,
+`IVectorView<ManifestValidationInput>`, `IVector<ManifestValidationIssue>`, and
+`IVectorView<ManifestValidationIssue>` so the collections can be marshalled.
 
-`ValidationOptions` is activatable for both in-process and out-of-process COM callers. The result and
-issue classes are created by Windows Package Manager and are not independently activatable.
+`ManifestValidationInput` and `ValidationOptions` are activatable for both in-process and
+out-of-process COM callers. The result and issue classes are created by Windows Package Manager and
+are not independently activatable.
 
-### Manifest path
+### Manifest input
 
-`manifestPath` is separate from `ValidationOptions` because it is the subject of the operation rather
-than a validation policy.
+`manifests` is separate from `ValidationOptions` because it is the subject of the operation rather
+than a validation policy. Each input contains a Unicode YAML string and an optional `DocumentName`
+diagnostic label. The label is caller-supplied metadata, not a path: it is never opened, resolved,
+or used to load additional data. An empty label means the document name is unavailable. A caller may
+use a filename, such as `example.installer.yaml`, or an identifier, such as `Installer Manifest` or
+`Version Manifest`. Callers should provide distinct labels when they need to associate diagnostics
+with individual documents. Some diagnostics do not identify a particular document and have an empty
+document name.
 
-If the path identifies a file, the API validates that file as a singleton manifest. If it identifies
-a directory, the API loads the files immediately within that directory and validates them as a
-multi-file manifest. The directory is not traversed recursively, and a child directory causes the
-operation to fail.
+The caller is responsible for discovering and reading any files, decoding them to Unicode, and
+providing one input per document. The API converts the supplied text to UTF-8 for the native parser,
+preserving schema headers and line breaks. Callers should use a strict decoder if they need to detect
+invalid file bytes; decoding with replacement can silently change the submitted content. The API
+strictly rejects invalid UTF-16 in content or document names, including unpaired surrogates, with
+`E_INVALIDARG` rather than replacing it. It snapshots the content and labels for the invocation;
+callers must not mutate the collection or its entries until the synchronous call returns.
+The parser determines input type from the manifest content and number of documents.
+`Full` and `Partial` require a single input to be a singleton, preview, or merged manifest, subject to
+the native mode-specific restrictions, and multiple inputs to form a complete multi-file set.
+`SchemaOnly` also accepts an individual version, installer, default locale, or locale manifest and
+an incomplete multi-file set; it still performs applicable input integrity and consistency checks.
 
-An empty path is invalid. A null `ValidationOptions` is supported and is equivalent to a default-constructed
-`ValidationOptions`, so the operation uses `Full` mode and the default values listed below.
-Path-not-found, access-denied, and other filesystem failures return an exception with the applicable
-HRESULT. These failures are
-not returned as manifest validation issues because validation could not be performed.
+A null or empty input collection, or a null entry, fails with `E_INVALIDARG`. Empty content is passed
+to the parser and raises an `APPINSTALLER_CLI_ERROR_INVALID_MANIFEST` exception. A null
+`ValidationOptions` is equivalent to a default-constructed `ValidationOptions`, so the operation
+uses `Full` mode and the default values listed below. Any filesystem or decoding failures occur in
+the caller before invoking the API.
 
 ### Validation modes
 
@@ -203,7 +234,8 @@ The modes map to existing native manifest parser behavior.
 
 | Validation stage | Full | Partial | SchemaOnly |
 |---|---:|---:|---:|
-| Validate manifest input and multi-file consistency | Yes | Yes | Yes |
+| Validate manifest input and applicable multi-file consistency | Yes | Yes | Yes |
+| Require a complete multi-file set | Yes | Yes | No |
 | Validate against the JSON schema | Yes | No | Yes |
 | Populate the native manifest model | Yes | Yes | No |
 | Apply parser and field-processing diagnostics | Yes | Yes | No |
@@ -247,8 +279,10 @@ contract that make its network, progress, cancellation, and cleanup behavior exp
 
 ### Result behavior
 
-The result contains every structured issue produced by the native validator. Issues retain their
-original severity even when `TreatWarningsAsErrors` changes the overall result.
+The result contains the structured issues surfaced by the native validator before termination. Some
+input errors stop validation before later stages run, so fixing them and validating again may reveal
+more issues. An absent issue does not establish that its validation stage ran or passed. Issues retain
+their original severity even when `TreatWarningsAsErrors` changes the overall result.
 
 | Diagnostics | `TreatWarningsAsErrors` | Status | Extended error code |
 |---|---:|---|---|
@@ -262,28 +296,36 @@ such as `RequiredFieldMissing` or `InvalidFieldValue`. A string is used instead 
 new native diagnostic does not require a new COM contract before callers can receive it. Callers
 should use `Code` for programmatic decisions and treat unknown codes as valid future values.
 
-`Message` is localized and intended for display. Callers must not parse it or use it as a stable
-identifier.
+`Message` is human-readable and intended for display, but localization is not guaranteed. Native
+validation messages are currently in English; parser messages may have different sources. Callers
+must not parse the message or use it as a stable identifier.
 
-Some parser failures, such as malformed YAML, do not produce a collection of native structured
-validation errors. The API returns one error issue with the code `ManifestParseError`, the available
-parser message, empty context/value/file fields when unavailable, and line or column set to zero when
-the parser does not provide them.
+The implementation must distinguish failures at their source rather than infer their cause from an
+empty native issue collection:
 
-Invalid arguments and failures that prevent validation from running return an exception
-with their actual HRESULT. They do not return a `ManifestValidationResult` that resembles a completed
-validation.
+- Malformed YAML identified by the YAML loader returns an error result with one `ManifestParseError`
+  issue, the available parser message, the failing input's diagnostic label, empty context/value
+  fields when unavailable, and line or column set to zero when unavailable.
+- An unsupported manifest version and other unstructured native manifest failures raise exceptions
+  with their native HRESULTs. They are not labeled as YAML parse errors.
+- Invalid arguments and unexpected failures raise exceptions with their applicable HRESULTs. They do
+  not return a validation result.
+
+The native input boundary must be refactored or supplemented to load each supplied string as a YAML
+document, retain its schema header and diagnostic label, and pass the resulting documents together to
+the native manifest parser. It must identify YAML syntax failures before they are wrapped as generic
+`ManifestException` instances. Preserve the native behavior of existing callers.
 
 ### Processing flow
 
 ```text
-ValidateManifest(path, options)
+ValidateManifest(manifests, options)
             |
-            +-- Validate arguments and path access
+            +-- Validate arguments
             |
             +-- Map ValidationOptions to native ManifestValidateOption
             |
-            +-- Parse file or multi-file directory
+            +-- Snapshot and parse supplied documents, preserving failure kinds
             |
             +-- Apply selected validation mode
             |
@@ -296,10 +338,13 @@ ValidateManifest(path, options)
 
 The implementation captures native `ValidationError` objects directly. It does not parse the
 human-readable validation message or serialize and parse the existing JSON diagnostic format.
+It enables native `ThrowOnWarning` regardless of `TreatWarningsAsErrors`, catches the resulting
+warning-only `ManifestException`, and captures its diagnostics. The caller's warning policy is applied
+only after diagnostics are captured; otherwise the native parser discards warning-only diagnostics.
 
-The operation is synchronous because it starts with local file I/O and CPU-bound validation that does
-not have meaningful progress stages. It should not be invoked on a UI thread that is required to remain
-responsive. The API does not report progress or provide cancellation.
+The operation is synchronous and performs CPU-bound validation without meaningful progress stages.
+It should not be invoked on a UI thread that is required to remain responsive. The API does not report
+progress or provide cancellation.
 
 ### Other product surfaces
 
@@ -326,29 +371,48 @@ No settings, group policy, or WinGet Configuration changes are required.
 
 Automated tests will cover:
 
-- Valid singleton and multi-file directory manifests.
-- Empty, missing, inaccessible, and otherwise invalid paths.
-- Null options.
+- Valid singleton and multi-file manifest content, including schema headers and diagnostic labels.
+- Individual component files and incomplete multi-file sets accepted in `SchemaOnly` but rejected
+  when the selected `Full` or `Partial` mode requires a complete manifest.
+- Null or empty input collections, null entries, empty content, malformed YAML, and unsupported
+  manifest versions, with the specified distinct outcomes.
+- Unicode content and line breaks preserved through conversion to the native parser, and invalid
+  UTF-16 in content or document names rejected without replacement.
+- Filename and descriptive document labels preserved in applicable diagnostics, and unlabeled
+  diagnostics for errors not associated with a particular document.
+- Null options equivalent to default-constructed options.
 - Behavioral differences among `Full`, `Partial`, and `SchemaOnly`.
 - Warning-only diagnostics with `TreatWarningsAsErrors` enabled and disabled.
 - Schema-header warning and error behavior.
 - Verified-publisher field warning and error behavior.
-- Malformed YAML without native structured diagnostics.
-- Multiple diagnostics with code, severity, context, value, file, line, and column data.
-- `ValidationOptions` activation through supported in-process and out-of-process activation paths.
+- An early input-consistency failure that prevents later validation stages from running.
+- Multiple diagnostics with code, severity, context, value, document name, line, and column data.
+- Input and options activation, collection marshalling, and validation through supported in-process
+  and out-of-process activation paths.
+- A diagnostic label naming a file inaccessible to the caller but accessible to the server is treated
+  only as metadata; validation does not open that file under either activation model.
 
 Tests will assert stable codes, severity, status, HRESULT, and source metadata. They will not rely only
-on localized message text.
+on message text.
 
 ## UI/UX Design
 
 The COM API does not display UI or write to the console. The caller decides how to present the
 structured result.
 
-The following C# example performs full validation and displays each issue:
+The following C# example reads a singleton manifest as the caller, performs full validation, and
+displays each issue:
 
 ```csharp
 var packageManager = new PackageManager();
+var manifests = new List<ManifestValidationInput>
+{
+    new ManifestValidationInput
+    {
+        Content = File.ReadAllText(manifestPath),
+        DocumentName = Path.GetFileName(manifestPath),
+    },
+};
 var options = new ValidationOptions
 {
     Mode = ManifestValidationMode.Full,
@@ -358,19 +422,19 @@ var options = new ValidationOptions
 };
 
 ManifestValidationResult result =
-    packageManager.ValidateManifest(manifestPath, options);
+    packageManager.ValidateManifest(manifests.AsReadOnly(), options);
 
 foreach (ManifestValidationIssue issue in result.Issues)
 {
     Console.WriteLine(
         $"{issue.Severity} {issue.Code}: {issue.Message} " +
-        $"({issue.FileName}:{issue.Line}:{issue.Column})");
+        $"({issue.DocumentName}:{issue.Line}:{issue.Column})");
 }
 
 if (result.Status != ManifestValidationResultStatus.Success)
 {
     Console.Error.WriteLine(
-        $"Manifest validation did not succeed: 0x{result.ExtendedErrorCode:X8}");
+        $"Manifest validation did not succeed: 0x{result.ExtendedErrorCode.HResult:X8}");
 }
 ```
 
@@ -389,8 +453,11 @@ assistive technology.
 
 ### Security
 
-The operation reads only the file or directory selected by the caller and runs under the caller's
-security context. Existing filesystem access checks remain in effect.
+The caller supplies manifest content rather than a path or a server-opened stream. Any filesystem
+access needed to obtain that content occurs in the caller, under its own effective security context.
+The validation operation never opens a caller-supplied filename or follows references in the manifest
+to read files. This avoids using the out-of-process server's filesystem access to read files that the
+caller could not access. The caller-supplied filename and content are untrusted.
 
 Validation does not execute a manifest, install a package, contact a package source, or inspect
 installer payloads. In particular, the MSIX-only native installer payload validation option is not
@@ -408,9 +475,9 @@ Structured native diagnostics are copied into WinRT result objects, so their lif
 on a native exception or parser object. Failures that prevent validation are surfaced as exceptions
 rather than success-shaped results.
 
-Because files can change while validation is running, the result applies to the content read during
-that operation. Callers that require stronger coordination are responsible for preventing concurrent
-changes.
+The result applies to the supplied content snapshot, not to subsequent changes to a file or to the
+input objects. Callers that read multiple files are responsible for coordinating those reads if they
+require a consistent set.
 
 ### Compatibility
 
@@ -426,12 +493,11 @@ documentation distinguish successful parsing or schema conformance from submissi
 
 ### Performance, Power, and Efficiency
 
-Validation performs local file I/O and CPU-bound YAML, schema, and semantic validation synchronously.
-Callers should invoke the API off a UI thread when responsiveness is important.
+Validation copies and marshals input text and performs CPU-bound YAML, schema, and semantic validation
+synchronously. Callers should invoke the API off a UI thread when responsiveness is important.
 
-No installer payload is downloaded. A directory input reads only its immediate files and is not
-recursively traversed. The complete issue collection is returned so callers do not need to repeat
-validation to discover additional errors.
+No installer payload is downloaded. Issues surfaced before termination are returned, but an early
+failure can prevent later checks from running.
 
 ## Potential Issues
 
@@ -440,21 +506,21 @@ validation to discover additional errors.
   submission-readiness mode.
 - `TreatWarningsAsErrors` changes the overall result but does not promote individual warning severity.
   Callers must use `Status` to decide whether the requested validation policy passed.
-- Localized messages can change between releases. Callers must use `Code`, not `Message`, for
-  programmatic behavior.
+- Messages can change between releases and are not guaranteed to be localized. Callers must use
+  `Code`, not `Message`, for programmatic behavior.
 - New diagnostic codes can appear without a new COM contract. Callers must tolerate unknown strings.
 - The API is synchronous and has no cancellation mechanism.
-- Very large manifests or directories containing many files may take longer and consume more memory
-  than typical manifests.
-- `ValidationOptions` requires new production, development, and in-process activation identifiers and
-  registration entries. Missing registration on any deployment path would make options activation
-  fail even if the method exists in metadata.
+- Very large manifests or sets containing many documents may take longer and consume more memory
+  than typical manifests, particularly when copied across process boundaries.
+- `ManifestValidationInput` and `ValidationOptions` require new production, development, and in-process
+  activation identifiers and registration entries. Missing registration on any deployment path would
+  make activation fail even if the method exists in metadata.
 
 ## Future considerations
 
 - Add a separately named MSIX payload-validation API with explicit download, progress, cancellation,
   authentication, proxy, and cleanup behavior.
-- Add an API that accepts manifest content or a stream for editors that have not saved a file.
+- Consider a caller-supplied stream interface for large inputs if demand justifies its complexity.
 - Add an API that returns a parsed, immutable manifest model in addition to validation diagnostics.
 - Add PowerShell cmdlets that wrap the COM API if a first-class PowerShell authoring scenario is
   needed.
