@@ -1718,6 +1718,17 @@ TEST_CASE("PortableFileTypeValidation", "[ManifestValidation]")
     REQUIRE(errors.size() == 0);
 }
 
+TEST_CASE("NestedInstallerPathEmbeddedNullValidation", "[ManifestValidation]")
+{
+    Manifest manifest = YamlParser::CreateFromPath(TestDataFile("Manifest-Good-InstallerTypeZip-PortableExeUppercase.yaml"));
+    auto& nestedFiles = manifest.Installers.at(0).NestedInstallerFiles;
+    nestedFiles.at(0).RelativeFilePath = std::string{ "bin/payload.bat\0.exe", 20 };
+    nestedFiles.push_back({ "bin\\payload.bat .exe", {} });
+
+    auto errors = ValidateManifest(manifest, true);
+    RequireSingleError(errors, ManifestError::DuplicateRelativeFilePath, "RelativeFilePath", "");
+}
+
 TEST_CASE("WindowsFeatureNameValidation", "[ManifestValidation][111981]")
 {
     // An invalid Windows Feature name should produce an error regardless of the fullValidation flag

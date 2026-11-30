@@ -26,7 +26,7 @@ namespace AppInstaller::Filesystem
 
         NormalizedPath& operator=(std::string_view value)
         {
-            m_path = AppInstaller::Utility::ConvertToUTF16(value);
+            m_path = AppInstaller::Utility::ConvertToUTF16(AppInstaller::Utility::NormalizedString{ value });
             m_path.make_preferred();
             return *this;
         }

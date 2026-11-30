@@ -126,6 +126,15 @@ TEST_CASE("NormalizedPath", "[strings]")
     path = std::string{ "other/path.exe" };
     REQUIRE(path.string() == "other\\path.exe");
     REQUIRE(path.wstring() == L"other\\path.exe"s);
+
+    AppInstaller::Filesystem::NormalizedPath embeddedNull{ "bin/payload.bat\0.exe"sv };
+    REQUIRE(embeddedNull.string() == "bin\\payload.bat .exe");
+    REQUIRE(embeddedNull.get().wstring() == L"bin\\payload.bat .exe");
+    path = "bin/\0payload\0.exe"s;
+    REQUIRE(path.string() == "bin\\ payload .exe");
+
+    path = u8"directory/A\u0308/\uFB01.exe";
+    REQUIRE(path.string() == u8"directory\\\u00C4\\fi.exe");
 }
 
 TEST_CASE("Trim", "[strings]")
