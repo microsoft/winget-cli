@@ -1,7 +1,7 @@
 ---
 author: Kaleb Luedtke @Trenly, GitHub Copilot <Copilot>
 created on: 2026-09-21
-last updated: 2026-09-21
+last updated: 2026-11-30
 issue id: 6545
 ---
 
@@ -169,8 +169,7 @@ namespace Microsoft.Management.Deployment
         [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, <new contract version>)]
         {
             /// Validates a manifest file or a directory containing a multi-file manifest.
-            Windows.Foundation.IAsyncOperation<ManifestValidationResult>
-                ValidateManifestAsync(String manifestPath, ValidationOptions options);
+            ManifestValidationResult ValidateManifest(String manifestPath, ValidationOptions options);
         }
     };
 }
@@ -192,8 +191,10 @@ a directory, the API loads the files immediately within that directory and valid
 multi-file manifest. The directory is not traversed recursively, and a child directory causes the
 operation to fail.
 
-An empty path or null `ValidationOptions` is invalid. Path-not-found, access-denied, and other
-filesystem failures fail the asynchronous operation with the applicable HRESULT. These failures are
+An empty path is invalid. A null `ValidationOptions` is supported and is equivalent to a default-constructed
+`ValidationOptions`, so the operation uses `Full` mode and the default values listed below.
+Path-not-found, access-denied, and other filesystem failures return an exception with the applicable
+HRESULT. These failures are
 not returned as manifest validation issues because validation could not be performed.
 
 ### Validation modes
@@ -269,14 +270,14 @@ validation errors. The API returns one error issue with the code `ManifestParseE
 parser message, empty context/value/file fields when unavailable, and line or column set to zero when
 the parser does not provide them.
 
-Invalid arguments and failures that prevent validation from running fail the asynchronous operation
+Invalid arguments and failures that prevent validation from running return an exception
 with their actual HRESULT. They do not return a `ManifestValidationResult` that resembles a completed
 validation.
 
 ### Processing flow
 
 ```text
-ValidateManifestAsync(path, options)
+ValidateManifest(path, options)
             |
             +-- Validate arguments and path access
             |
@@ -296,9 +297,9 @@ ValidateManifestAsync(path, options)
 The implementation captures native `ValidationError` objects directly. It does not parse the
 human-readable validation message or serialize and parse the existing JSON diagnostic format.
 
-The operation is asynchronous because reading and validating files should not block the caller's
-thread. It does not report progress because manifest parsing and local validation do not have stable,
-meaningful progress stages.
+The operation is synchronous because it starts with local file I/O and CPU-bound validation that does
+not have meaningful progress stages. It should not be invoked on a UI thread that is required to remain
+responsive. The API does not report progress or provide cancellation.
 
 ### Other product surfaces
 
@@ -357,7 +358,7 @@ var options = new ValidationOptions
 };
 
 ManifestValidationResult result =
-    await packageManager.ValidateManifestAsync(manifestPath, options);
+    packageManager.ValidateManifest(manifestPath, options);
 
 foreach (ManifestValidationIssue issue in result.Issues)
 {
@@ -404,8 +405,8 @@ The API reuses the same native parser and validation rules as the CLI instead of
 validator. This keeps validation results consistent across entry points.
 
 Structured native diagnostics are copied into WinRT result objects, so their lifetime does not depend
-on a native exception or parser object. Failures that prevent validation are surfaced as failed async
-operations rather than success-shaped results.
+on a native exception or parser object. Failures that prevent validation are surfaced as exceptions
+rather than success-shaped results.
 
 Because files can change while validation is running, the result applies to the content read during
 that operation. Callers that require stronger coordination are responsible for preventing concurrent
@@ -425,8 +426,8 @@ documentation distinguish successful parsing or schema conformance from submissi
 
 ### Performance, Power, and Efficiency
 
-Validation performs local file I/O and CPU-bound YAML, schema, and semantic validation. The async
-operation prevents that work from blocking the caller's thread.
+Validation performs local file I/O and CPU-bound YAML, schema, and semantic validation synchronously.
+Callers should invoke the API off a UI thread when responsiveness is important.
 
 No installer payload is downloaded. A directory input reads only its immediate files and is not
 recursively traversed. The complete issue collection is returned so callers do not need to repeat
@@ -442,8 +443,7 @@ validation to discover additional errors.
 - Localized messages can change between releases. Callers must use `Code`, not `Message`, for
   programmatic behavior.
 - New diagnostic codes can appear without a new COM contract. Callers must tolerate unknown strings.
-- Native parsing is synchronous internally, so cancellation can be observed only at safe async
-  boundaries rather than during every parser step.
+- The API is synchronous and has no cancellation mechanism.
 - Very large manifests or directories containing many files may take longer and consume more memory
   than typical manifests.
 - `ValidationOptions` requires new production, development, and in-process activation identifiers and
