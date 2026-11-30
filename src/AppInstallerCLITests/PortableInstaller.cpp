@@ -28,6 +28,14 @@ using namespace TestCommon;
 
 namespace
 {
+    bool PortablePathContainsEntry(PathVariable& pathVariable, const std::filesystem::path& directory)
+    {
+        // PathVariable::Contains is a substring search; these assertions need complete PATH entries.
+        const auto entries = Split(pathVariable.GetPathValue(), ';');
+        const std::string target = Normalize(directory.u8string());
+        return std::find(entries.begin(), entries.end(), target) != entries.end();
+    }
+
     std::string WritePortablePublicationPayload(const std::filesystem::path& path, std::string_view contents)
     {
         std::filesystem::create_directories(path.parent_path());
@@ -503,6 +511,10 @@ TEST_CASE("PortableInstaller_UninstallCleansFallbackDirectories", "[PortableInst
     const auto keptFile = targetDirectory.GetPath() / "keep.txt";
     const auto keptHash = userOwnedRoot ? WritePortablePublicationPayload(keptFile, "user-owned file") : "";
     PathVariable pathVariable(ScopeEnum::User);
+    if (userOwnedRoot)
+    {
+        pathVariable.Append(targetDirectory.GetPath());
+    }
     const auto otherTarget = sourceDirectory.GetPath() / "other.exe";
     const auto otherLink = linksDirectory.GetPath() / "other.exe";
     std::string otherHash;
@@ -545,6 +557,7 @@ TEST_CASE("PortableInstaller_UninstallCleansFallbackDirectories", "[PortableInst
         REQUIRE(pathVariable.Contains((targetPayload / relative).parent_path()));
     }
     REQUIRE(pathVariable.Contains(linksDirectory.GetPath()) == (mixed || sharedLinks));
+    REQUIRE(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()) == userOwnedRoot);
 
     PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Uninstall };
     REQUIRE(uninstaller.VerifyExpectedState());
@@ -559,6 +572,7 @@ TEST_CASE("PortableInstaller_UninstallCleansFallbackDirectories", "[PortableInst
     CHECK_FALSE(std::filesystem::exists(indexPath));
     CHECK_FALSE(AppInstaller::Registry::Key::OpenIfExists(root, subKey));
     CHECK(pathVariable.Contains(linksDirectory.GetPath()) == sharedLinks);
+    CHECK(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()) == userOwnedRoot);
     CHECK(pathVariable.Contains(std::filesystem::path{ L"C:\\WinGetTestPath\\User" }));
     CHECK(std::filesystem::exists(targetDirectory.GetPath()) == userOwnedRoot);
     if (userOwnedRoot)
@@ -696,6 +710,7 @@ TEST_CASE("PortableInstaller_UpgradeCleansOldFallbackDirectories", "[PortableIns
         newEntries.emplace_back(PortableFileEntry::CreateSymlinkEntry(link, newPayload / relative));
     }
     PathVariable pathVariable(ScopeEnum::User);
+    pathVariable.Append(oldDirectory.GetPath());
     const auto otherTarget = oldSource.GetPath() / "other.exe";
     const auto otherLink = linksDirectory.GetPath() / "other.exe";
     std::string otherHash;
@@ -736,6 +751,7 @@ TEST_CASE("PortableInstaller_UpgradeCleansOldFallbackDirectories", "[PortableIns
     {
         REQUIRE(pathVariable.Contains((oldPayload / relative).parent_path()));
     }
+    REQUIRE(PortablePathContainsEntry(pathVariable, oldDirectory.GetPath()));
 
     PortableInstaller updater{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Upgrade };
     updater.TargetInstallLocation = newRoot;
@@ -762,6 +778,7 @@ TEST_CASE("PortableInstaller_UpgradeCleansOldFallbackDirectories", "[PortableIns
         CHECK_FALSE(std::filesystem::exists(oldDirectory.GetPath() / initial.GetPortableIndexFileName()));
     }
     CHECK(pathVariable.Contains(linksDirectory.GetPath()) == (sharedLinks || mode != "fallbacks"));
+    CHECK(PortablePathContainsEntry(pathVariable, oldDirectory.GetPath()));
     CHECK(pathVariable.Contains(std::filesystem::path{ L"C:\\WinGetTestPath\\User" }));
     PortableARPEntry registration{ ScopeEnum::User, Architecture::X64, productCode };
     REQUIRE(registration.Exists());
@@ -794,6 +811,7 @@ TEST_CASE("PortableInstaller_LegacyIndexCleansFallbackDirectories", "[PortableIn
     const auto keptFile = targetDirectory.GetPath() / "keep.txt";
     const auto keptHash = WritePortablePublicationPayload(keptFile, "user-owned legacy root");
     PathVariable pathVariable(ScopeEnum::User);
+    pathVariable.Append(targetDirectory.GetPath());
     pathVariable.Append(linksDirectory.GetPath());
     std::vector<PortableFileEntry> entries{ PortableFileEntry::CreateDirectoryEntry({}, targetPayload) };
     for (const auto& relative : relativePaths)
@@ -858,6 +876,7 @@ TEST_CASE("PortableInstaller_LegacyIndexCleansFallbackDirectories", "[PortableIn
     CHECK_FALSE(std::filesystem::exists(indexPath));
     CHECK_FALSE(AppInstaller::Registry::Key::OpenIfExists(root, subKey));
     CHECK(pathVariable.Contains(linksDirectory.GetPath()) == sharedLinks);
+    CHECK(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()));
     CHECK(pathVariable.Contains(std::filesystem::path{ L"C:\\WinGetTestPath\\User" }));
     REQUIRE(std::filesystem::is_regular_file(keptFile));
     CHECK(SHA256::ConvertToString(SHA256::ComputeHashFromFile(keptFile)) == keptHash);
@@ -865,6 +884,54 @@ TEST_CASE("PortableInstaller_LegacyIndexCleansFallbackDirectories", "[PortableIn
     {
         CheckPortablePublishedAlias(otherLink, otherTarget, otherHash, false);
     }
+}
+
+TEST_CASE("PortableInstaller_LegacyRootOnlyFallbackCleanup", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const bool indexed = GENERATE(false, true);
+    CAPTURE(indexed);
+    TempDirectory targetDirectory("PortableLegacyRootFallback");
+    TempDirectory linksDirectory("PortableLegacyRootFallbackLinks");
+    const auto target = targetDirectory.GetPath() / "tool.exe";
+    const auto expectedHash = WritePortablePublicationPayload(target, "legacy executable");
+    const auto keptFile = targetDirectory.GetPath() / "keep.txt";
+    const auto keptHash = WritePortablePublicationPayload(keptFile, "user-owned file");
+    const auto productCode = targetDirectory.GetPath().filename().u8string();
+    const auto subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + ConvertToUTF16(productCode);
+    const HKEY root = testEnvironment.GetARPRegistryRoot(ScopeEnum::User);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto cleanup = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+        AppInstaller::Registry::Key::Delete(root, subKey, KEY_WOW64_64KEY);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, linksDirectory.GetPath());
+    PathVariable pathVariable(ScopeEnum::User);
+    pathVariable.Append(targetDirectory.GetPath());
+    PortableARPEntry registration{ ScopeEnum::User, Architecture::X64, productCode };
+    registration.SetValue(PortableValueName::InstallLocation, targetDirectory.GetPath().native());
+    registration.SetValue(PortableValueName::PortableTargetFullPath, target.native());
+    registration.SetValue(PortableValueName::SHA256, std::string_view{ expectedHash });
+    bool fallbackFlag = true;
+    registration.SetValue(PortableValueName::InstallDirectoryAddedToPath, fallbackFlag);
+    const auto indexPath = targetDirectory.GetPath() / ConvertToUTF16(productCode + ".db");
+    if (indexed)
+    {
+        auto index = PortableIndex::CreateNew(indexPath.u8string(), { 1, 0 });
+        index.AddPortableFile(PortableFileEntry::CreateFileEntry({}, target, expectedHash));
+    }
+
+    PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Uninstall };
+    REQUIRE(uninstaller.VerifyExpectedState());
+    REQUIRE_NOTHROW(uninstaller.Uninstall());
+    CHECK_FALSE(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()));
+    CHECK_FALSE(std::filesystem::exists(target));
+    CHECK_FALSE(std::filesystem::exists(indexPath));
+    CHECK(!AppInstaller::Registry::Key::OpenIfExists(root, subKey));
+    REQUIRE(std::filesystem::is_regular_file(keptFile));
+    CHECK(SHA256::ConvertToString(SHA256::ComputeHashFromFile(keptFile)) == keptHash);
+    CHECK(pathVariable.Contains(std::filesystem::path{ L"C:\\WinGetTestPath\\User" }));
 }
 
 TEST_CASE("PortableInstaller_HardlinkCopyFallback", "[PortableInstaller][PortableAliasRegression]")

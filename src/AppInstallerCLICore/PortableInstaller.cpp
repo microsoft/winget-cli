@@ -340,8 +340,8 @@ namespace AppInstaller::CLI::Portable
             }
         }
 
-        // Legacy registrations may only identify the install root as their PATH fallback.
-        if (InstallDirectoryAddedToPath && !isRollback)
+        // Use the legacy install-root fallback only when no entry identified a PATH directory.
+        if (InstallDirectoryAddedToPath && !isRollback && pathDirectoryKeys.empty())
         {
             RemoveInstallDirectoryFromPath(InstallLocation, pathDirectoryKeys);
         }

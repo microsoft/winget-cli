@@ -8,7 +8,6 @@ namespace AppInstallerCLIE2ETests
 {
     using System;
     using System.Collections.Generic;
-    using System.ComponentModel;
     using System.IO;
     using System.Linq;
     using System.Runtime.InteropServices;
@@ -140,7 +139,7 @@ namespace AppInstallerCLIE2ETests
             this.Install(package);
             this.VerifyInstalled("1.0.0.0", startsOnPath);
 
-            var upgrade = TestCommon.RunAICLICommand("upgrade", $"--id {package} --exact --version 2.0.0.0 --scope user");
+            var upgrade = TestCommon.RunAICLICommand("upgrade", $"--id {package} --exact --version 2.0.0.0 --scope user --location \"{this.installDirectory}\"");
             Assert.That(upgrade.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK), upgrade.StdOut);
             this.VerifyInstalled("2.0.0.0", !startsOnPath);
             Assert.That(Directory.Exists(Path.Combine(this.installDirectory, "nested")), Is.False);
@@ -220,7 +219,7 @@ namespace AppInstallerCLIE2ETests
             using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (!GetFileInformationByHandle(handle, out FileInformation information))
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot read file identity: {path}");
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), $"Cannot read file identity: {path}");
             }
 
             return (information.VolumeSerialNumber, information.FileIndexHigh, information.FileIndexLow, information.NumberOfLinks);
@@ -270,7 +269,8 @@ namespace AppInstallerCLIE2ETests
                 else
                 {
                     Assert.That(target, Is.Not.Null);
-                    Assert.That(SamePath(target, aliasFile), Is.True, target);
+                    string normalizedTarget = Path.GetFullPath(NormalizePath(target));
+                    Assert.That(SamePath(normalizedTarget, Path.GetFullPath(original)), Is.True, target);
                 }
 
                 this.VerifyCommand(alias, onPath ? aliasFile : link);
