@@ -13,6 +13,7 @@
     <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
     <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
     <ProjectName>AppInstallerCLITests</ProjectName>
+    <CompressedResourceTestOriginals>true</CompressedResourceTestOriginals>
     <CppWinRTParameters>
     </CppWinRTParameters>
   </PropertyGroup>
@@ -63,6 +64,13 @@
     <Import Project="..\WinGetSchemas\WinGetSchemas.vcxitems" Label="Shared" />
     <Import Project="..\CertificateResources\CertificateResources.vcxitems" Label="Shared" />
   </ImportGroup>
+  <ItemGroup>
+    <CustomBuild Include="CompressedResources.rc">
+      <CompressionPreprocess>None</CompressionPreprocess>
+    </CustomBuild>
+    <CompressedResourceInput Include="TestData\notepad.ico;TestData\CompressedResourceInvalidJson.txt" />
+    <None Include="TestData\CompressedResourceInvalidJson.txt" />
+  </ItemGroup>
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
