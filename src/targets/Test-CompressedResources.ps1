@@ -155,8 +155,24 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $binaryPayload)) 'Removed resource left a stale payload.'
     [IO.File]::WriteAllText($script, '101 901 "missing.json"', $utf8)
     Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
-    [IO.File]::WriteAllText($script, '101 901 "input schema.json"' + "`r`n" + '102 901 UNSUPPORTED_PATH_MACRO', $utf8)
-    Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
+
+    foreach ($newline in @("`n", "`r`n")) {
+        $inline = @('102 901 BEGIN', '    0x0000, 0x0000', 'END') -join $newline
+        [IO.File]::WriteAllText($script, ('101 901 "binary data.bin"' + $newline + $inline + $newline), $utf8)
+        & $generator -ResourceScript $script -OutputDirectory $output
+        $report = Read-Report $output
+        Assert-True ($report.Resources.Count -eq 1) 'Expected one file-backed resource beside inline data.'
+        Assert-BytesEqual $binaryBytes ([WinGet.Build.CompressedResources]::Unpack([IO.File]::ReadAllBytes($report.Resources[0].Payload)))
+        Assert-True ([IO.File]::ReadAllText($generatedScript).Contains($inline)) 'Inline resource content changed.'
+        if ($ResourceCompiler) {
+            Assert-CompiledResourceIdentifiers $generatedScript @('#901/#101', '#901/#102')
+        }
+
+        [IO.File]::WriteAllText($script, ('101 901 "input schema.json"' + $newline + $inline + $newline), $utf8)
+        Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
+        [IO.File]::WriteAllText($script, ('101 901 "input schema.json"' + $newline + '102 901 UNSUPPORTED_PATH_MACRO' + $newline), $utf8)
+        Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
+    }
 
     [IO.File]::WriteAllText($script, '101 901 "input schema.json"', $utf8)
     $processes = @()
