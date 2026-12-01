@@ -135,14 +135,14 @@ namespace AppInstaller::CLI::Portable
         void ApplyDesiredState();
         void RemoveExpectedState(bool isRollback = false);
         void InstallFile(AppInstaller::Portable::PortableFileEntry& desiredState, Repository::Microsoft::PortableIndex* index);
-        void RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, std::set<std::wstring>& pathDirectoryKeys, bool isRollback);
+        void RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys);
 
         bool CreateTargetInstallDirectory();
         void RemoveInstallDirectory();
 
         void AddToPathVariable(std::filesystem::path value);
         void AddInstallDirectoryToPath(const std::filesystem::path& value);
-        void RemoveInstallDirectoryFromPath(const std::filesystem::path& value, std::set<std::wstring>& pathDirectoryKeys);
+        void RemoveInstallDirectoryFromPath(const std::filesystem::path& value);
         void RemoveFromPathVariable(std::filesystem::path value, bool onlyIfEmpty);
     };
 }

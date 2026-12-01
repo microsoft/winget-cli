@@ -238,7 +238,7 @@ namespace AppInstaller::CLI::Portable
         }
     }
 
-    void PortableInstaller::RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, std::set<std::wstring>& pathDirectoryKeys, bool isRollback)
+    void PortableInstaller::RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys)
     {
         const auto& filePath = entry.GetFilePath();
         PortableFileType fileType = entry.FileType;
@@ -256,13 +256,10 @@ namespace AppInstaller::CLI::Portable
                 AICLI_LOG(CLI, Info, << "Deleting portable symlink at: " << filePath);
                 std::filesystem::remove(filePath);
             }
-            if (InstallDirectoryAddedToPath || !symlinkExists)
+            const auto directory = std::filesystem::path(Utility::ConvertToUTF16(entry.SymlinkTarget)).parent_path();
+            if (fallbackDirectoryKeys.count(Filesystem::GetPathKey(directory)))
             {
-                const auto directory = std::filesystem::path(Utility::ConvertToUTF16(entry.SymlinkTarget)).parent_path();
-                if (!isRollback || m_requiredPathDirectoryKeys.count(Filesystem::GetPathKey(directory)))
-                {
-                    RemoveInstallDirectoryFromPath(directory, pathDirectoryKeys);
-                }
+                RemoveInstallDirectoryFromPath(directory);
             }
         }
         else if (fileType == PortableFileType::Directory && std::filesystem::exists(filePath))
@@ -274,7 +271,27 @@ namespace AppInstaller::CLI::Portable
 
     void PortableInstaller::RemoveExpectedState(bool isRollback)
     {
-        std::set<std::wstring> pathDirectoryKeys;
+        std::set<std::wstring> fallbackDirectoryKeys;
+        bool hasPathDirectory = false;
+        // Snapshot publication before removing payload directories that may also contain the links.
+        for (const auto& entry : m_expectedEntries)
+        {
+            if (entry.FileType == PortableFileType::Symlink)
+            {
+                const auto directory = std::filesystem::path(Utility::ConvertToUTF16(entry.SymlinkTarget)).parent_path();
+                if (!directory.empty())
+                {
+                    hasPathDirectory = true;
+                    const auto directoryKey = Filesystem::GetPathKey(directory);
+                    const bool required = isRollback ? m_requiredPathDirectoryKeys.count(directoryKey) != 0 :
+                        !Filesystem::SymlinkExists(entry.GetFilePath());
+                    if (required)
+                    {
+                        fallbackDirectoryKeys.insert(directoryKey);
+                    }
+                }
+            }
+        }
         std::filesystem::path existingIndexPath = InstallLocation / GetPortableIndexFileName();
         if (!InstallLocation.empty() && std::filesystem::exists(existingIndexPath))
         {
@@ -287,7 +304,7 @@ namespace AppInstaller::CLI::Portable
                 {
                     try
                     {
-                        RemoveFile(expectedEntry, pathDirectoryKeys, isRollback);
+                        RemoveFile(expectedEntry, fallbackDirectoryKeys);
                         if (existingIndex.Exists(expectedEntry))
                         {
                             existingIndex.RemovePortableFile(expectedEntry);
@@ -324,7 +341,7 @@ namespace AppInstaller::CLI::Portable
             {
                 try
                 {
-                    RemoveFile(expectedEntry, pathDirectoryKeys, isRollback);
+                    RemoveFile(expectedEntry, fallbackDirectoryKeys);
                 }
                 catch (...)
                 {
@@ -341,9 +358,9 @@ namespace AppInstaller::CLI::Portable
         }
 
         // Use the legacy install-root fallback only when no entry identified a PATH directory.
-        if (InstallDirectoryAddedToPath && !isRollback && pathDirectoryKeys.empty())
+        if (InstallDirectoryAddedToPath && !isRollback && !hasPathDirectory)
         {
-            RemoveInstallDirectoryFromPath(InstallLocation, pathDirectoryKeys);
+            RemoveInstallDirectoryFromPath(InstallLocation);
         }
         RemoveFromPathVariable(GetPortableLinksLocation(GetScope()), true);
         InstallDirectoryAddedToPath = false;
@@ -516,9 +533,10 @@ namespace AppInstaller::CLI::Portable
         }
     }
 
-    void PortableInstaller::RemoveInstallDirectoryFromPath(const std::filesystem::path& value, std::set<std::wstring>& pathDirectoryKeys)
+    void PortableInstaller::RemoveInstallDirectoryFromPath(const std::filesystem::path& value)
     {
-        if (!value.empty() && pathDirectoryKeys.insert(Filesystem::GetPathKey(value)).second)
+        // Equivalent directories can have different stored PATH spellings; try each recorded spelling.
+        if (!value.empty())
         {
             RemoveFromPathVariable(value, Filesystem::PathEqualsCaseInsensitive(value, GetPortableLinksLocation(GetScope())));
         }

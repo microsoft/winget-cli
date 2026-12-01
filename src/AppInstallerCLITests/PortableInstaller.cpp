@@ -586,6 +586,249 @@ TEST_CASE("PortableInstaller_UninstallCleansFallbackDirectories", "[PortableInst
     }
 }
 
+TEST_CASE("PortableInstaller_MixedRootFallbackCleanup", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const auto operation = GENERATE("uninstall", "upgrade", "rollback");
+    const bool fallbackFirst = GENERATE(false, true);
+    const bool linksInPayload = GENERATE(false, true);
+    CAPTURE(operation, fallbackFirst, linksInPayload);
+    const std::string_view mode{ operation };
+    TempDirectory sourceDirectory("PortableMixedRootSource");
+    TempDirectory targetDirectory("PortableMixedRootTarget");
+    TempDirectory linksDirectory("PortableMixedRootLinks");
+    TempDirectory blockedDirectory("PortableMixedRootBlocked");
+    const auto sourceBin = sourceDirectory.GetPath() / "bin";
+    const auto targetBin = targetDirectory.GetPath() / "bin";
+    const auto sourceCommands = sourceDirectory.GetPath() / "commands";
+    const auto links = linksInPayload ? targetDirectory.GetPath() / "commands" : linksDirectory.GetPath();
+    const auto rootTarget = targetDirectory.GetPath() / "root.exe";
+    const auto nestedTarget = targetBin / "worker.exe";
+    const auto rootHash = WritePortablePublicationPayload(sourceDirectory.GetPath() / "root.exe", "root executable");
+    const auto nestedHash = WritePortablePublicationPayload(sourceBin / "worker.exe", "nested executable");
+    const auto keptFile = targetDirectory.GetPath() / "keep.txt";
+    const auto keptHash = WritePortablePublicationPayload(keptFile, "user-owned root");
+    std::vector<PortableFileEntry> entries{
+        PortableFileEntry::CreateFileEntry(sourceDirectory.GetPath() / "root.exe", rootTarget, rootHash),
+        PortableFileEntry::CreateDirectoryEntry(sourceBin, targetBin),
+    };
+    if (linksInPayload)
+    {
+        std::filesystem::create_directories(sourceCommands);
+        entries.emplace_back(PortableFileEntry::CreateDirectoryEntry(sourceCommands, links));
+    }
+    const auto rootLink = PortableFileEntry::CreateSymlinkEntry(links / "root.exe", rootTarget);
+    const auto fallbackLink = PortableFileEntry::CreateSymlinkEntry(links / "fallback.exe", nestedTarget);
+    entries.emplace_back(fallbackFirst ? fallbackLink : rootLink);
+    entries.emplace_back(fallbackFirst ? rootLink : fallbackLink);
+    if (mode == "rollback")
+    {
+        entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(blockedDirectory.GetPath(), nestedTarget));
+    }
+    const auto productCode = targetDirectory.GetPath().filename().u8string();
+    const auto subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + ConvertToUTF16(productCode);
+    const HKEY root = testEnvironment.GetARPRegistryRoot(ScopeEnum::User);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto cleanup = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+        AppInstaller::Registry::Key::Delete(root, subKey, KEY_WOW64_64KEY);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, links);
+    TestHook::SetCreateSymlinkCallback_Override symlinkOverride(
+        [&](const std::filesystem::path&, const std::filesystem::path& link) -> std::optional<bool>
+        {
+            if (link.filename() == "fallback.exe")
+            {
+                return false;
+            }
+            return std::nullopt;
+        });
+    PathVariable pathVariable(ScopeEnum::User);
+    pathVariable.Append(targetDirectory.GetPath());
+    const auto initialPath = pathVariable.GetPathValue();
+    PortableInstaller installer{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Install };
+    installer.TargetInstallLocation = targetDirectory.GetPath();
+    installer.RecordToIndex = true;
+    installer.SetDesiredState(entries);
+    if (mode == "rollback")
+    {
+        REQUIRE_THROWS_HR(installer.Install(), APPINSTALLER_CLI_ERROR_PORTABLE_SYMLINK_PATH_IS_DIRECTORY);
+    }
+    else
+    {
+        REQUIRE_NOTHROW(installer.Install());
+    }
+    REQUIRE(installer.InstallDirectoryAddedToPath);
+    REQUIRE(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()));
+    REQUIRE(PortablePathContainsEntry(pathVariable, targetBin));
+    CheckPortablePublishedAlias(links / "root.exe", rootTarget, rootHash, false);
+    CheckPortablePublishedAlias(links / "fallback.exe", nestedTarget, nestedHash, true);
+    const auto indexPath = targetDirectory.GetPath() / installer.GetPortableIndexFileName();
+    REQUIRE(std::filesystem::exists(indexPath));
+
+    if (mode == "upgrade")
+    {
+        const auto replacementSource = sourceDirectory.GetPath() / "replacement";
+        const auto replacementHash = WritePortablePublicationPayload(replacementSource / "replacement.exe", "replacement executable");
+        std::vector<PortableFileEntry> replacement{
+            PortableFileEntry::CreateDirectoryEntry(replacementSource, targetBin),
+        };
+        if (linksInPayload)
+        {
+            std::filesystem::create_directories(sourceCommands);
+            replacement.emplace_back(PortableFileEntry::CreateDirectoryEntry(sourceCommands, links));
+        }
+        replacement.emplace_back(PortableFileEntry::CreateSymlinkEntry(links / "replacement.exe", targetBin / "replacement.exe"));
+        PortableInstaller updater{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Upgrade };
+        updater.TargetInstallLocation = targetDirectory.GetPath();
+        updater.RecordToIndex = true;
+        updater.SetDesiredState(replacement);
+        REQUIRE(updater.VerifyExpectedState());
+        REQUIRE_NOTHROW(updater.Install());
+        CHECK(PortablePathContainsEntry(pathVariable, targetDirectory.GetPath()));
+        CHECK_FALSE(PortablePathContainsEntry(pathVariable, targetBin));
+        CHECK_FALSE(std::filesystem::exists(rootTarget));
+        CHECK_FALSE(std::filesystem::exists(nestedTarget));
+        CHECK_FALSE(SymlinkExists(links / "root.exe"));
+        CheckPortablePublishedAlias(links / "replacement.exe", targetBin / "replacement.exe", replacementHash, false);
+    }
+    if (mode == "rollback")
+    {
+        installer.PrepareForCleanUp();
+        REQUIRE_NOTHROW(installer.Uninstall());
+        CHECK(std::filesystem::is_directory(blockedDirectory.GetPath()));
+    }
+    else
+    {
+        PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Uninstall };
+        REQUIRE(uninstaller.VerifyExpectedState());
+        REQUIRE_NOTHROW(uninstaller.Uninstall());
+    }
+    CHECK(pathVariable.GetPathValue() == initialPath);
+    CHECK_FALSE(std::filesystem::exists(rootTarget));
+    CHECK_FALSE(std::filesystem::exists(targetBin));
+    CHECK_FALSE(SymlinkExists(links / "root.exe"));
+    CHECK_FALSE(SymlinkExists(links / "fallback.exe"));
+    CHECK_FALSE(std::filesystem::exists(indexPath));
+    CHECK(!AppInstaller::Registry::Key::OpenIfExists(root, subKey));
+    REQUIRE(std::filesystem::is_regular_file(keptFile));
+    CHECK(SHA256::ConvertToString(SHA256::ComputeHashFromFile(keptFile)) == keptHash);
+}
+
+TEST_CASE("PortableInstaller_EquivalentFallbackPathCleanup", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const auto operation = GENERATE("uninstall", "upgrade", "rollback");
+    const bool fallbackFirst = GENERATE(false, true);
+    const bool dottedFallback = GENERATE(false, true);
+    CAPTURE(operation, fallbackFirst, dottedFallback);
+    const std::string_view mode{ operation };
+    TempDirectory sourceDirectory("PortableSpellingSource");
+    TempDirectory targetDirectory("PortableSpellingTarget");
+    TempDirectory linksDirectory("PortableSpellingLinks");
+    TempDirectory blockedDirectory("PortableSpellingBlocked");
+    const auto targetBin = targetDirectory.GetPath() / "bin";
+    const auto plainTarget = targetBin / "tool.exe";
+    const auto dottedTarget = targetDirectory.GetPath() / ".\\bin\\tool.exe";
+    const auto fallbackTarget = dottedFallback ? dottedTarget : plainTarget;
+    const auto linkedTarget = dottedFallback ? plainTarget : dottedTarget;
+    const auto expectedHash = WritePortablePublicationPayload(sourceDirectory.GetPath() / "bin" / "tool.exe", "shared executable");
+    const auto keptFile = targetDirectory.GetPath() / "keep.txt";
+    const auto keptHash = WritePortablePublicationPayload(keptFile, "user-owned file");
+    const auto alphaLink = linksDirectory.GetPath() / "alpha.exe";
+    const auto betaLink = linksDirectory.GetPath() / "beta.exe";
+    const auto& fallbackLink = fallbackFirst ? alphaLink : betaLink;
+    std::vector<PortableFileEntry> entries{
+        PortableFileEntry::CreateDirectoryEntry(sourceDirectory.GetPath() / "bin", targetBin),
+        PortableFileEntry::CreateSymlinkEntry(alphaLink, fallbackFirst ? fallbackTarget : linkedTarget),
+        PortableFileEntry::CreateSymlinkEntry(betaLink, fallbackFirst ? linkedTarget : fallbackTarget),
+    };
+    if (mode == "rollback")
+    {
+        entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(blockedDirectory.GetPath(), fallbackTarget));
+    }
+    const auto productCode = targetDirectory.GetPath().filename().u8string();
+    const auto subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + ConvertToUTF16(productCode);
+    const HKEY root = testEnvironment.GetARPRegistryRoot(ScopeEnum::User);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto cleanup = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+        AppInstaller::Registry::Key::Delete(root, subKey, KEY_WOW64_64KEY);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, linksDirectory.GetPath());
+    TestHook::SetCreateSymlinkCallback_Override symlinkOverride(
+        [&](const std::filesystem::path&, const std::filesystem::path& link) -> std::optional<bool>
+        {
+            if (link == fallbackLink)
+            {
+                return false;
+            }
+            return std::nullopt;
+        });
+    PathVariable pathVariable(ScopeEnum::User);
+    const auto initialPath = pathVariable.GetPathValue();
+    PortableInstaller installer{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Install };
+    installer.TargetInstallLocation = targetDirectory.GetPath();
+    installer.RecordToIndex = true;
+    installer.SetDesiredState(entries);
+    if (mode == "rollback")
+    {
+        REQUIRE_THROWS_HR(installer.Install(), APPINSTALLER_CLI_ERROR_PORTABLE_SYMLINK_PATH_IS_DIRECTORY);
+    }
+    else
+    {
+        REQUIRE_NOTHROW(installer.Install());
+    }
+    REQUIRE(installer.InstallDirectoryAddedToPath);
+    REQUIRE(PortablePathContainsEntry(pathVariable, fallbackTarget.parent_path()));
+    REQUIRE_FALSE(PortablePathContainsEntry(pathVariable, linkedTarget.parent_path()));
+    CheckPortablePublishedAlias(alphaLink, fallbackFirst ? fallbackTarget : linkedTarget, expectedHash, fallbackFirst);
+    CheckPortablePublishedAlias(betaLink, fallbackFirst ? linkedTarget : fallbackTarget, expectedHash, !fallbackFirst);
+    const auto indexPath = targetDirectory.GetPath() / installer.GetPortableIndexFileName();
+    REQUIRE(std::filesystem::exists(indexPath));
+
+    if (mode == "upgrade")
+    {
+        const auto replacementSource = sourceDirectory.GetPath() / "replacement.exe";
+        const auto replacementTarget = targetDirectory.GetPath() / "replacement.exe";
+        const auto replacementHash = WritePortablePublicationPayload(replacementSource, "replacement executable");
+        PortableInstaller updater{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Upgrade };
+        updater.TargetInstallLocation = targetDirectory.GetPath();
+        updater.RecordToIndex = true;
+        updater.SetDesiredState({
+            PortableFileEntry::CreateFileEntry(replacementSource, replacementTarget, replacementHash),
+            PortableFileEntry::CreateSymlinkEntry(linksDirectory.GetPath() / "replacement.exe", replacementTarget),
+        });
+        REQUIRE(updater.VerifyExpectedState());
+        REQUIRE_NOTHROW(updater.Install());
+        CHECK_FALSE(PortablePathContainsEntry(pathVariable, plainTarget.parent_path()));
+        CHECK_FALSE(PortablePathContainsEntry(pathVariable, dottedTarget.parent_path()));
+        CheckPortablePublishedAlias(linksDirectory.GetPath() / "replacement.exe", replacementTarget, replacementHash, false);
+    }
+    if (mode == "rollback")
+    {
+        installer.PrepareForCleanUp();
+        REQUIRE_NOTHROW(installer.Uninstall());
+        CHECK(std::filesystem::is_directory(blockedDirectory.GetPath()));
+    }
+    else
+    {
+        PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Uninstall };
+        REQUIRE(uninstaller.VerifyExpectedState());
+        REQUIRE_NOTHROW(uninstaller.Uninstall());
+    }
+    CHECK(pathVariable.GetPathValue() == initialPath);
+    CHECK_FALSE(std::filesystem::exists(targetBin));
+    CHECK_FALSE(SymlinkExists(alphaLink));
+    CHECK_FALSE(SymlinkExists(betaLink));
+    CHECK_FALSE(std::filesystem::exists(indexPath));
+    CHECK(!AppInstaller::Registry::Key::OpenIfExists(root, subKey));
+    REQUIRE(std::filesystem::is_regular_file(keptFile));
+    CHECK(SHA256::ConvertToString(SHA256::ComputeHashFromFile(keptFile)) == keptHash);
+}
+
 TEST_CASE("PortableInstaller_RollbackCleansFallbackDirectories", "[PortableInstaller][PortableAliasRegression]")
 {
     TestHook::SetPortableTestEnvironment_Override testEnvironment;
