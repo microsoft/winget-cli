@@ -238,7 +238,8 @@ namespace AppInstaller::CLI::Portable
         }
     }
 
-    void PortableInstaller::RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys)
+    void PortableInstaller::RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys,
+        const std::set<std::wstring>& rootFallbackDirectoryKeys)
     {
         const auto& filePath = entry.GetFilePath();
         PortableFileType fileType = entry.FileType;
@@ -257,8 +258,14 @@ namespace AppInstaller::CLI::Portable
                 std::filesystem::remove(filePath);
             }
             const auto directory = std::filesystem::path(Utility::ConvertToUTF16(entry.SymlinkTarget)).parent_path();
-            if (fallbackDirectoryKeys.count(Filesystem::GetPathKey(directory)))
+            const auto directoryKey = Filesystem::GetPathKey(directory);
+            if (fallbackDirectoryKeys.count(directoryKey))
             {
+                // Try the original root spelling before its canonical parent can match only a prefix.
+                if (rootFallbackDirectoryKeys.count(directoryKey))
+                {
+                    RemoveInstallDirectoryFromPath(InstallLocation);
+                }
                 RemoveInstallDirectoryFromPath(directory);
             }
         }
@@ -272,6 +279,7 @@ namespace AppInstaller::CLI::Portable
     void PortableInstaller::RemoveExpectedState(bool isRollback)
     {
         std::set<std::wstring> fallbackDirectoryKeys;
+        std::set<std::wstring> rootFallbackDirectoryKeys;
         bool hasPathDirectory = false;
         // Snapshot publication before removing payload directories that may also contain the links.
         for (const auto& entry : m_expectedEntries)
@@ -288,6 +296,14 @@ namespace AppInstaller::CLI::Portable
                     if (required)
                     {
                         fallbackDirectoryKeys.insert(directoryKey);
+                        // ARP targets can use long names while PATH retains the install location's short spelling.
+                        if (!InstallLocation.empty() && directory != InstallLocation &&
+                            (directoryKey == Filesystem::GetPathKey(InstallLocation) ||
+                                (std::filesystem::exists(directory) && std::filesystem::exists(InstallLocation) &&
+                                    std::filesystem::equivalent(directory, InstallLocation))))
+                        {
+                            rootFallbackDirectoryKeys.insert(directoryKey);
+                        }
                     }
                 }
             }
@@ -304,7 +320,7 @@ namespace AppInstaller::CLI::Portable
                 {
                     try
                     {
-                        RemoveFile(expectedEntry, fallbackDirectoryKeys);
+                        RemoveFile(expectedEntry, fallbackDirectoryKeys, rootFallbackDirectoryKeys);
                         if (existingIndex.Exists(expectedEntry))
                         {
                             existingIndex.RemovePortableFile(expectedEntry);
@@ -341,7 +357,7 @@ namespace AppInstaller::CLI::Portable
             {
                 try
                 {
-                    RemoveFile(expectedEntry, fallbackDirectoryKeys);
+                    RemoveFile(expectedEntry, fallbackDirectoryKeys, rootFallbackDirectoryKeys);
                 }
                 catch (...)
                 {
@@ -538,7 +554,10 @@ namespace AppInstaller::CLI::Portable
         // Equivalent directories can have different stored PATH spellings; try each recorded spelling.
         if (!value.empty())
         {
-            RemoveFromPathVariable(value, Filesystem::PathEqualsCaseInsensitive(value, GetPortableLinksLocation(GetScope())));
+            const auto links = GetPortableLinksLocation(GetScope());
+            const bool isLinks = Filesystem::PathEqualsCaseInsensitive(value, links) ||
+                (std::filesystem::exists(value) && std::filesystem::exists(links) && std::filesystem::equivalent(value, links));
+            RemoveFromPathVariable(value, isLinks);
         }
     }
 

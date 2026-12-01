@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.4.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.9.0.schema.json
 
 PackageIdentifier: AppInstallerTest.NestedPortableAliasesPath
 PackageVersion: 1.0.0.0
@@ -20,4 +20,4 @@ Installers:
       - RelativeFilePath: .\nested\bin\AppInstallerTestExeInstaller.exe
         PortableCommandAlias: PortableNestedTwo
 ManifestType: singleton
-ManifestVersion: 1.4.0
+ManifestVersion: 1.9.0

@@ -1177,6 +1177,83 @@ TEST_CASE("PortableInstaller_LegacyRootOnlyFallbackCleanup", "[PortableInstaller
     CHECK(pathVariable.Contains(std::filesystem::path{ L"C:\\WinGetTestPath\\User" }));
 }
 
+TEST_CASE("PortableInstaller_RootFallbackPathSpellings", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const auto spelling = GENERATE("case", "dot", "short");
+    const bool sharedLinks = GENERATE(false, true);
+    CAPTURE(spelling, sharedLinks);
+    TempDirectory targetDirectory("PortableRootSpellingTarget");
+    TempDirectory linksDirectory("PortableRootSpellingLinks");
+    std::filesystem::path installLocation;
+    if (std::string_view{ spelling } == "case")
+    {
+        installLocation = GetPathKey(targetDirectory.GetPath());
+    }
+    else if (std::string_view{ spelling } == "dot")
+    {
+        installLocation = targetDirectory.GetPath() / ".";
+    }
+    else
+    {
+        std::wstring shortPath(GetShortPathNameW(targetDirectory.GetPath().c_str(), nullptr, 0), L'\0');
+        REQUIRE_FALSE(shortPath.empty());
+        const DWORD length = GetShortPathNameW(targetDirectory.GetPath().c_str(), shortPath.data(), wil::safe_cast<DWORD>(shortPath.size()));
+        REQUIRE(length != 0);
+        REQUIRE(length < shortPath.size());
+        shortPath.resize(length);
+        installLocation = shortPath;
+    }
+    CAPTURE(installLocation, targetDirectory.GetPath());
+    const auto target = targetDirectory.GetPath() / "tool.exe";
+    const auto expectedHash = WritePortablePublicationPayload(target, "registered executable");
+    const auto keptFile = targetDirectory.GetPath() / "keep.txt";
+    const auto keptHash = WritePortablePublicationPayload(keptFile, "user-owned file");
+    const auto links = sharedLinks ? std::filesystem::weakly_canonical(targetDirectory.GetPath()) : linksDirectory.GetPath();
+    const auto otherTarget = linksDirectory.GetPath() / "other.exe";
+    const auto otherLink = links / "other.exe";
+    std::string otherHash;
+    if (sharedLinks)
+    {
+        otherHash = WritePortablePublicationPayload(otherTarget, "other package executable");
+        std::filesystem::create_symlink(otherTarget, otherLink);
+    }
+    const auto productCode = targetDirectory.GetPath().filename().u8string();
+    const auto subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + ConvertToUTF16(productCode);
+    const HKEY root = testEnvironment.GetARPRegistryRoot(ScopeEnum::User);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto cleanup = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+        AppInstaller::Registry::Key::Delete(root, subKey, KEY_WOW64_64KEY);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, links);
+    PathVariable pathVariable(ScopeEnum::User);
+    const auto initialPath = pathVariable.GetPathValue();
+    pathVariable.Append(installLocation);
+    const auto expectedPath = sharedLinks ? pathVariable.GetPathValue() : initialPath;
+    PortableARPEntry registration{ ScopeEnum::User, Architecture::X64, productCode };
+    registration.SetValue(PortableValueName::InstallLocation, installLocation.native());
+    registration.SetValue(PortableValueName::PortableTargetFullPath, std::filesystem::weakly_canonical(target).native());
+    registration.SetValue(PortableValueName::PortableSymlinkFullPath, (links / "missing.exe").native());
+    registration.SetValue(PortableValueName::SHA256, std::string_view{ expectedHash });
+    bool fallbackFlag = true;
+    registration.SetValue(PortableValueName::InstallDirectoryAddedToPath, fallbackFlag);
+
+    PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode, OperationType::Uninstall };
+    REQUIRE(uninstaller.VerifyExpectedState());
+    REQUIRE_NOTHROW(uninstaller.Uninstall());
+    CHECK(pathVariable.GetPathValue() == expectedPath);
+    CHECK_FALSE(std::filesystem::exists(target));
+    CHECK(!AppInstaller::Registry::Key::OpenIfExists(root, subKey));
+    REQUIRE(std::filesystem::is_regular_file(keptFile));
+    CHECK(SHA256::ConvertToString(SHA256::ComputeHashFromFile(keptFile)) == keptHash);
+    if (sharedLinks)
+    {
+        CheckPortablePublishedAlias(otherLink, otherTarget, otherHash, false);
+    }
+}
+
 TEST_CASE("PortableInstaller_HardlinkCopyFallback", "[PortableInstaller][PortableAliasRegression]")
 {
     TestHook::SetPortableTestEnvironment_Override testEnvironment;
@@ -1223,9 +1300,11 @@ TEST_CASE("PortableInstaller_HardlinkCopyFallback", "[PortableInstaller][Portabl
     {
         auto index = PortableIndex::Open((targetDirectory.GetPath() / installer.GetPortableIndexFileName()).u8string(), SQLiteStorageBase::OpenDisposition::Read);
         const auto entries = index.GetAllPortableFiles();
+        const auto canonicalAlias = std::filesystem::weakly_canonical(alias);
+        CAPTURE(alias, canonicalAlias);
         const auto entry = std::find_if(entries.begin(), entries.end(), [&](const auto& candidate)
         {
-            return PathEqualsCaseInsensitive(candidate.GetFilePath(), alias);
+            return candidate.FileType == PortableFileType::Hardlink && PathEqualsCaseInsensitive(candidate.GetFilePath(), canonicalAlias);
         });
         REQUIRE(entry != entries.end());
         CHECK(entry->SHA256 == expectedHash);

@@ -135,7 +135,8 @@ namespace AppInstaller::CLI::Portable
         void ApplyDesiredState();
         void RemoveExpectedState(bool isRollback = false);
         void InstallFile(AppInstaller::Portable::PortableFileEntry& desiredState, Repository::Microsoft::PortableIndex* index);
-        void RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys);
+        void RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys,
+            const std::set<std::wstring>& rootFallbackDirectoryKeys);
 
         bool CreateTargetInstallDirectory();
         void RemoveInstallDirectory();
