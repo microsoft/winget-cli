@@ -44,7 +44,15 @@ if (Test-Path -LiteralPath $stamp) {
     Remove-Item -LiteralPath $stamp
 }
 if (-not ('WinGet.Build.CompressedResources' -as [type])) {
-    Add-Type -Path (Join-Path $PSScriptRoot 'CompressedResources.cs')
+    $nativeLibraryPath = $env:LIB
+    try {
+        # Native library paths can cause fatal C# compiler search-path warnings.
+        $env:LIB = $null
+        Add-Type -Path (Join-Path $PSScriptRoot 'CompressedResources.cs')
+    }
+    finally {
+        $env:LIB = $nativeLibraryPath
+    }
 }
 
 $utf8 = New-Object Text.UTF8Encoding($false, $true)

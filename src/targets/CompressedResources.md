@@ -105,6 +105,12 @@ native custom-build tracking to make declared output timestamps current after a
 successful invocation. Standalone generator runs avoid rewriting unchanged
 payloads and resource scripts.
 
+The C# helper is compiled by Windows PowerShell's `Add-Type`. Compilation
+temporarily clears the inherited native `LIB` search path and restores it
+afterward, including on failure. Native toolset directories are not needed for
+the helper's framework assembly references; missing native directories must not
+prevent its compilation. C# compilation errors still fail generation.
+
 After switching from the original resource scripts to generated scripts, or
 upgrading the compiler toolset, stale `rc.*.tlog` entries can prevent Visual
 Studio from skipping an otherwise up-to-date project. Set MSBuild project build
