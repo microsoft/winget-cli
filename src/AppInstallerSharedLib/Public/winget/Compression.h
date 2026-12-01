@@ -38,6 +38,7 @@ namespace AppInstaller::Compression
 
         // Decompresses the given data.
         std::vector<uint8_t> Decompress(const std::vector<uint8_t>& data);
+        std::vector<uint8_t> Decompress(const uint8_t* data, size_t size);
 
         // Resets the decompressor.
         void Reset();

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "winget/Resources.h"
+#include "winget/Compression.h"
 #include "Public/AppInstallerLogging.h"
 #include "Public/AppInstallerStrings.h"
 #include "Public/AppInstallerErrors.h"
@@ -59,6 +60,17 @@ namespace AppInstaller
         {
             auto resourceData = GetResourceData(resourceName, resourceType);
             return std::make_pair(reinterpret_cast<BYTE*>(resourceData.first), resourceData.second);
+        }
+
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(int resourceName, int resourceType)
+        {
+            return GetResourceAsDecompressedBytes(MAKEINTRESOURCE(resourceName), MAKEINTRESOURCE(resourceType));
+        }
+
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(PCWSTR resourceName, PCWSTR resourceType)
+        {
+            auto [data, size] = GetResourceAsBytes(resourceName, resourceType);
+            return Compression::Decompressor{ COMPRESS_ALGORITHM_MSZIP }.Decompress(data, size);
         }
 
         // Utility class to load resources
