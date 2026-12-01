@@ -61,11 +61,11 @@ $script = [regex]::Replace($script, '(?m)^(\s*#include\s+)"([^"\r\n]+)"', [Text.
 })
 
 $resourcePattern = '(?m)^(?<indent>[ \t]*)(?<name>"[^"\r\n]+"|\w+)[ \t]+(?<type>"[^"\r\n]+"|\w+)[ \t]+"(?<path>[^"\r\n]+)"[ \t]*(?://[^\r\n]*)?\r?$'
-$matches = [regex]::Matches($script, $resourcePattern)
-if (-not $matches.Count) {
+$resourceMatches = [regex]::Matches($script, $resourcePattern)
+if (-not $resourceMatches.Count) {
     throw "No file-backed resource declarations found in '$ResourceScript'."
 }
-foreach ($declaration in [regex]::Matches($script, '(?m)^[ \t]*(?:"[^"\r\n]+"|\w+)[ \t]+(?:"[^"\r\n]+"|\w+)[ \t]+[^\s\r\n][^\r\n]*$')) {
+foreach ($declaration in [regex]::Matches($script, '(?m)^[ \t]*(?:"[^"\r\n]+"|\w+)[ \t]+(?:"[^"\r\n]+"|\w+)[ \t]+[^\s\r\n][^\r\n]*\r?$')) {
     if (-not [regex]::IsMatch($declaration.Value, $resourcePattern) -and
         -not ($Preprocess -eq 'None' -and $declaration.Value -match '\sBEGIN\s*$')) {
         throw "Unsupported resource declaration in '$ResourceScript': $($declaration.Value.Trim())"
@@ -74,7 +74,7 @@ foreach ($declaration in [regex]::Matches($script, '(?m)^[ \t]*(?:"[^"\r\n]+"|\w
 
 $generated = New-Object Text.StringBuilder
 $cursor = 0
-foreach ($match in $matches) {
+foreach ($match in $resourceMatches) {
     [void]$generated.Append($script.Substring($cursor, $match.Index - $cursor))
     $source = [IO.Path]::GetFullPath((Join-Path $sourceDirectory $match.Groups['path'].Value.Replace('\\', '\')))
     if ($source.StartsWith($OutputDirectory + '\', [StringComparison]::OrdinalIgnoreCase)) {
