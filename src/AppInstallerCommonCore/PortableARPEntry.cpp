@@ -10,6 +10,19 @@ using namespace AppInstaller::Utility;
 
 namespace AppInstaller::Registry::Portable
 {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static HKEY s_UserRoot_TestHook_Override = nullptr;
+    static HKEY s_MachineRoot_TestHook_Override = nullptr;
+
+    void TestHook_SetPortableARPEntryRoots_Override(HKEY userRoot, HKEY machineRoot)
+    {
+        THROW_HR_IF(E_INVALIDARG, (userRoot == nullptr) != (machineRoot == nullptr));
+        THROW_HR_IF(E_UNEXPECTED, userRoot && s_UserRoot_TestHook_Override);
+        s_UserRoot_TestHook_Override = userRoot;
+        s_MachineRoot_TestHook_Override = machineRoot;
+    }
+#endif
+
     namespace
     {
         constexpr std::wstring_view s_UninstallRegistryX64 = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -60,17 +73,17 @@ namespace AppInstaller::Registry::Portable
             m_samDesired = KEY_WOW64_64KEY;
         }
 
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_UserRoot_TestHook_Override)
+        {
+            m_root = m_scope == Manifest::ScopeEnum::Machine ?
+                s_MachineRoot_TestHook_Override : s_UserRoot_TestHook_Override;
+        }
+#endif
+
         m_subKey += L"\\" + ConvertToUTF16(m_productCode);
         m_key = Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS);
-        if (m_key != NULL)
-        {
-            m_exists = true;
-        }
-        else
-        {
-            m_exists = false;
-            m_key = Key::Create(m_root, m_subKey);
-        }
+        m_exists = static_cast<bool>(m_key);
     }
 
     std::wstring_view ToString(PortableValueName valueName)
@@ -99,22 +112,54 @@ namespace AppInstaller::Registry::Portable
 
     std::optional<Value> PortableARPEntry::operator[](PortableValueName valueName) const
     {
-        return m_key[std::wstring{ ToString(valueName) }];
+        const auto key = GetKey();
+        return key ? key[std::wstring{ ToString(valueName) }] : std::nullopt;
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, const std::wstring& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, value, REG_SZ);
+        GetOrCreateKey().SetValue(std::wstring{ ToString(valueName) }, value, REG_SZ);
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, const std::string_view& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, ConvertToUTF16(value), REG_SZ);
+        SetValue(valueName, ConvertToUTF16(value));
     }
 
     void PortableARPEntry::SetValue(PortableValueName valueName, bool& value)
     {
-        m_key.SetValue(std::wstring{ ToString(valueName) }, value);
+        GetOrCreateKey().SetValue(std::wstring{ ToString(valueName) }, value);
+    }
+
+    bool PortableARPEntry::IsEmpty() const
+    {
+        DWORD subKeys = 0;
+        DWORD values = 0;
+        THROW_IF_WIN32_ERROR(RegQueryInfoKeyW(m_key, nullptr, nullptr, nullptr, &subKeys, nullptr, nullptr,
+            &values, nullptr, nullptr, nullptr, nullptr));
+        return subKeys == 0 && values == 0;
+    }
+
+    Registry::Key PortableARPEntry::GetKey() const
+    {
+        return m_key ? m_key : Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS);
+    }
+
+    Key& PortableARPEntry::GetOrCreateKey()
+    {
+        if (!m_key)
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            if (m_root == s_UserRoot_TestHook_Override || m_root == s_MachineRoot_TestHook_Override)
+            {
+                m_key = Key::Create(m_root, m_subKey, REG_OPTION_VOLATILE);
+                return m_key;
+            }
+#endif
+            m_key = Key::Create(m_root, m_subKey);
+        }
+
+        return m_key;
     }
 
     void PortableARPEntry::Delete()

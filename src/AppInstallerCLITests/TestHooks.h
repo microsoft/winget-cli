@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <AppInstallerTelemetry.h>
@@ -83,9 +84,23 @@ namespace AppInstaller
         void SetExperimentalFeatureOverride(const std::map<ExperimentalFeature::Feature, bool>* override);
     }
 
+    namespace Registry::Environment
+    {
+        void TestHook_SetPathVariable_Override(
+            const Registry::Key& userKey, const Registry::Key& machineKey, std::function<void()> notifyChange);
+    }
+
+    namespace Registry::Portable
+    {
+        void TestHook_SetPortableARPEntryRoots_Override(HKEY userRoot, HKEY machineRoot);
+    }
+
     namespace Filesystem
     {
-        void TestHook_SetCreateSymlinkResult_Override(bool* status);
+        // Return nullopt to use the real symlink implementation.
+        using CreateSymlinkCallback = std::function<std::optional<bool>(const std::filesystem::path&, const std::filesystem::path&)>;
+        void TestHook_SetCreateSymlinkCallback_Override(CreateSymlinkCallback* callback);
+        void TestHook_SetCreateHardlinkFailure_Override(bool fail);
         void TestHook_SetIsSameVolume_Override(bool* result);
     }
 
@@ -156,20 +171,108 @@ namespace AppInstaller
 
 namespace TestHook
 {
-    struct SetCreateSymlinkResult_Override
+    struct SetPathVariable_Override
     {
-        SetCreateSymlinkResult_Override(bool status) : m_status(status)
+        SetPathVariable_Override(std::function<void()> notifyChange = []() {}) :
+            m_root(TestCommon::RegCreateVolatileTestRoot()),
+            m_userKey(AppInstaller::Registry::Key::Create(m_root.get(), L"User", REG_OPTION_VOLATILE)),
+            m_machineKey(AppInstaller::Registry::Key::Create(m_root.get(), L"Machine", REG_OPTION_VOLATILE))
         {
-            AppInstaller::Filesystem::TestHook_SetCreateSymlinkResult_Override(&m_status);
+            m_userKey.SetValue(L"Path", L"C:\\WinGetTestPath\\User;", REG_EXPAND_SZ);
+            m_machineKey.SetValue(L"Path", L"C:\\WinGetTestPath\\Machine;", REG_EXPAND_SZ);
+            AppInstaller::Registry::Environment::TestHook_SetPathVariable_Override(m_userKey, m_machineKey, std::move(notifyChange));
         }
 
-        ~SetCreateSymlinkResult_Override()
+        ~SetPathVariable_Override()
         {
-            AppInstaller::Filesystem::TestHook_SetCreateSymlinkResult_Override(nullptr);
+            AppInstaller::Registry::Environment::TestHook_SetPathVariable_Override({}, {}, {});
         }
 
     private:
-        bool m_status;
+        wil::unique_hkey m_root;
+        AppInstaller::Registry::Key m_userKey;
+        AppInstaller::Registry::Key m_machineKey;
+    };
+
+    struct SetPortableARPEntryRoots_Override
+    {
+        SetPortableARPEntryRoots_Override() :
+            m_root(TestCommon::RegCreateVolatileTestRoot()),
+            m_userRoot(TestCommon::RegCreateVolatileSubKey(m_root.get(), L"User")),
+            m_machineRoot(TestCommon::RegCreateVolatileSubKey(m_root.get(), L"Machine"))
+        {
+            AppInstaller::Registry::Portable::TestHook_SetPortableARPEntryRoots_Override(m_userRoot.get(), m_machineRoot.get());
+        }
+
+        ~SetPortableARPEntryRoots_Override()
+        {
+            AppInstaller::Registry::Portable::TestHook_SetPortableARPEntryRoots_Override(nullptr, nullptr);
+        }
+
+        HKEY GetRoot(AppInstaller::Manifest::ScopeEnum scope) const
+        {
+            return scope == AppInstaller::Manifest::ScopeEnum::Machine ? m_machineRoot.get() : m_userRoot.get();
+        }
+
+    private:
+        wil::unique_hkey m_root;
+        wil::unique_hkey m_userRoot;
+        wil::unique_hkey m_machineRoot;
+    };
+
+    struct SetPortableTestEnvironment_Override
+    {
+        HKEY GetARPRegistryRoot(AppInstaller::Manifest::ScopeEnum scope) const
+        {
+            return m_arpOverride.GetRoot(scope);
+        }
+
+    private:
+        SetPathVariable_Override m_pathOverride;
+        SetPortableARPEntryRoots_Override m_arpOverride;
+    };
+
+    struct SetCreateHardlinkFailure_Override
+    {
+        SetCreateHardlinkFailure_Override()
+        {
+            AppInstaller::Filesystem::TestHook_SetCreateHardlinkFailure_Override(true);
+        }
+
+        ~SetCreateHardlinkFailure_Override()
+        {
+            AppInstaller::Filesystem::TestHook_SetCreateHardlinkFailure_Override(false);
+        }
+    };
+
+    struct SetCreateSymlinkCallback_Override
+    {
+        SetCreateSymlinkCallback_Override(AppInstaller::Filesystem::CreateSymlinkCallback callback) : m_callback(std::move(callback))
+        {
+            AppInstaller::Filesystem::TestHook_SetCreateSymlinkCallback_Override(&m_callback);
+        }
+
+        ~SetCreateSymlinkCallback_Override()
+        {
+            AppInstaller::Filesystem::TestHook_SetCreateSymlinkCallback_Override(nullptr);
+        }
+
+    private:
+        AppInstaller::Filesystem::CreateSymlinkCallback m_callback;
+    };
+
+    struct SetCreateSymlinkResult_Override
+    {
+        SetCreateSymlinkResult_Override(bool status) :
+            m_override([status](const std::filesystem::path&, const std::filesystem::path&) -> std::optional<bool>
+            {
+                return status;
+            })
+        {
+        }
+
+    private:
+        SetCreateSymlinkCallback_Override m_override;
     };
 
     struct SetScanArchiveResult_Override

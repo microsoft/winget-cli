@@ -370,6 +370,30 @@ namespace AppInstaller::Filesystem
         return (GetVolumeInformationFlags(path) & FILE_SUPPORTS_REPARSE_POINTS) != 0;
     }
 
+    std::wstring GetPathKey(const std::filesystem::path& path)
+    {
+        const auto normalized = path.lexically_normal().wstring();
+        if (normalized.empty())
+        {
+            return {};
+        }
+
+        const int sourceLength = wil::safe_cast<int>(normalized.size());
+        const int keyLength = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
+            normalized.c_str(), sourceLength, nullptr, 0, nullptr, nullptr, 0);
+        THROW_LAST_ERROR_IF(keyLength == 0);
+
+        std::wstring result(wil::safe_cast<size_t>(keyLength), L'\0');
+        THROW_LAST_ERROR_IF(LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE,
+            normalized.c_str(), sourceLength, result.data(), keyLength, nullptr, nullptr, 0) == 0);
+        return result;
+    }
+
+    bool PathEqualsCaseInsensitive(const std::filesystem::path& path1, const std::filesystem::path& path2)
+    {
+        return GetPathKey(path1) == GetPathKey(path2);
+    }
+
     bool PathEscapesBaseDirectory(const std::filesystem::path& relativePath)
     {
         // Root components include drive-relative paths.
@@ -482,8 +506,24 @@ namespace AppInstaller::Filesystem
         std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing);
     }
 
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static bool s_CreateHardlinkFailure_TestHook_Override = false;
+
+    void TestHook_SetCreateHardlinkFailure_Override(bool fail)
+    {
+        THROW_HR_IF(E_UNEXPECTED, fail && s_CreateHardlinkFailure_TestHook_Override);
+        s_CreateHardlinkFailure_TestHook_Override = fail;
+    }
+#endif
+
     bool CreateHardlink(const std::filesystem::path& target, const std::filesystem::path& link)
     {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_CreateHardlinkFailure_TestHook_Override)
+        {
+            return false;
+        }
+#endif
         try
         {
             std::filesystem::create_hard_link(target, link);
@@ -508,20 +548,26 @@ namespace AppInstaller::Filesystem
     }
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
-    static bool* s_CreateSymlinkResult_TestHook_Override = nullptr;
+    using CreateSymlinkCallback = std::function<std::optional<bool>(const std::filesystem::path&, const std::filesystem::path&)>;
+    static CreateSymlinkCallback* s_CreateSymlinkCallback_TestHook_Override = nullptr;
 
-    void TestHook_SetCreateSymlinkResult_Override(bool* status)
+    void TestHook_SetCreateSymlinkCallback_Override(CreateSymlinkCallback* callback)
     {
-        s_CreateSymlinkResult_TestHook_Override = status;
+        THROW_HR_IF(E_UNEXPECTED, callback && s_CreateSymlinkCallback_TestHook_Override);
+        s_CreateSymlinkCallback_TestHook_Override = callback;
     }
 #endif
 
     bool CreateSymlink(const std::filesystem::path& target, const std::filesystem::path& link)
     {
 #ifndef AICLI_DISABLE_TEST_HOOKS
-        if (s_CreateSymlinkResult_TestHook_Override)
+        if (s_CreateSymlinkCallback_TestHook_Override)
         {
-            return *s_CreateSymlinkResult_TestHook_Override;
+            const auto result = (*s_CreateSymlinkCallback_TestHook_Override)(target, link);
+            if (result.has_value())
+            {
+                return *result;
+            }
         }
 #endif
         try

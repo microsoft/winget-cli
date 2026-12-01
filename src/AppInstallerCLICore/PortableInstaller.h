@@ -5,6 +5,7 @@
 #include "winget/PortableFileEntry.h"
 #include <Workflows/WorkflowBase.h>
 #include <filesystem>
+#include <set>
 #include <utility>
 
 using namespace AppInstaller::Registry::Portable;
@@ -40,7 +41,7 @@ namespace AppInstaller::CLI::Portable
         std::string WinGetSourceIdentifier;
         bool InstallDirectoryCreated = false;
         bool BinariesDependOnPath = false;
-        // If we fail to create a symlink, add install directory to PATH variable
+        // True when any alias requires its executable directory on PATH.
         bool InstallDirectoryAddedToPath = false;
 
         bool Purge = false;
@@ -75,7 +76,10 @@ namespace AppInstaller::CLI::Portable
         void CommitToARPEntry(PortableValueName valueName, T value)
         {
             m_portableARPEntry.SetValue(valueName, value);
+            m_hasRegistrationWrites = true;
         }
+
+        bool HasRegistrationWrites() const { return m_hasRegistrationWrites; }
 
         std::filesystem::path GetPortableIndexFileName()
         {
@@ -89,6 +93,11 @@ namespace AppInstaller::CLI::Portable
         std::string GetProductCode() { return m_portableARPEntry.GetProductCode(); };
 
         bool ARPEntryExists() { return m_portableARPEntry.Exists(); };
+
+        bool CanRecoverARPEntry()
+        {
+            return m_operation == Workflow::OperationType::Install && m_portableARPEntry.Exists() && m_portableARPEntry.IsEmpty();
+        }
 
         std::string GetOutputMessage()
         {
@@ -104,10 +113,13 @@ namespace AppInstaller::CLI::Portable
     private:
         Workflow::OperationType m_operation;
         PortableARPEntry m_portableARPEntry;
+        bool m_hasRegistrationWrites = false;
         std::vector<AppInstaller::Portable::PortableFileEntry> m_desiredEntries;
         std::vector<AppInstaller::Portable::PortableFileEntry> m_expectedEntries;
         // Rollback includes validated targets whose installation was attempted.
         std::vector<AppInstaller::Portable::PortableFileEntry> m_cleanupEntries;
+        std::set<std::wstring> m_requiredPathDirectoryKeys;
+        bool m_symlinkCreated = false;
         std::stringstream m_stream;
 
         bool SupportsInstall() const { return m_operation == Workflow::OperationType::Install || IsUpdate(); }
@@ -121,14 +133,17 @@ namespace AppInstaller::CLI::Portable
         void RegisterARPEntry();
 
         void ApplyDesiredState();
-        void RemoveExpectedState();
+        void RemoveExpectedState(bool isRollback = false);
         void InstallFile(AppInstaller::Portable::PortableFileEntry& desiredState, Repository::Microsoft::PortableIndex* index);
-        void RemoveFile(AppInstaller::Portable::PortableFileEntry& desiredState);
+        void RemoveFile(AppInstaller::Portable::PortableFileEntry& entry, const std::set<std::wstring>& fallbackDirectoryKeys,
+            const std::set<std::wstring>& rootFallbackDirectoryKeys);
 
         bool CreateTargetInstallDirectory();
         void RemoveInstallDirectory();
 
         void AddToPathVariable(std::filesystem::path value);
+        void AddInstallDirectoryToPath(const std::filesystem::path& value);
+        void RemoveInstallDirectoryFromPath(const std::filesystem::path& value);
         void RemoveFromPathVariable(std::filesystem::path value, bool onlyIfEmpty);
     };
 }

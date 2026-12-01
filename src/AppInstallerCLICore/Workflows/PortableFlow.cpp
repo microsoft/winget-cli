@@ -111,6 +111,23 @@ namespace AppInstaller::CLI::Workflow
                 AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_INVALID_MANIFEST);
             }
         }
+
+        using PortablePathMap = std::map<std::wstring, std::filesystem::path>;
+
+        bool AddPortableAlias(Execution::Context& context, PortablePathMap& destinations,
+            const std::filesystem::path& destination, const std::filesystem::path& source)
+        {
+            auto [it, inserted] = destinations.emplace(Filesystem::GetPathKey(destination), source);
+            if (!inserted && !Filesystem::PathEqualsCaseInsensitive(it->second, source))
+            {
+                AICLI_LOG(CLI, Error, << "Portable alias destination [" << destination << "] for [" << source <<
+                    "] conflicts with [" << it->second << "]");
+                context.Reporter.Error() << ManifestError::DuplicatePortableCommandAlias << ' ' << destination.u8string() <<
+                    " (" << source.u8string() << ", " << it->second.u8string() << ')' << std::endl;
+                AICLI_TERMINATE_CONTEXT_RETURN(APPINSTALLER_CLI_ERROR_INVALID_MANIFEST, false);
+            }
+            return inserted;
+        }
     }
 
     void VerifyPackageAndSourceMatch(Execution::Context& context)
@@ -132,16 +149,16 @@ namespace AppInstaller::CLI::Workflow
         {
             if (packageIdentifier != portableInstaller.WinGetPackageIdentifier || sourceIdentifier != portableInstaller.WinGetSourceIdentifier)
             {
-                if (!context.Args.Contains(Execution::Args::Type::Force))
+                if (context.Args.Contains(Execution::Args::Type::Force))
+                {
+                    AICLI_LOG(CLI, Info, << "Overriding registry match check...");
+                    context.Reporter.Warn() << Resource::String::PortableRegistryCollisionOverridden << std::endl;
+                }
+                else if (!portableInstaller.CanRecoverARPEntry())
                 {
                     AICLI_LOG(CLI, Error, << "Registry match failed, skipping write to uninstall registry");
                     context.Reporter.Error() << Resource::String::PortablePackageAlreadyExists << std::endl;
                     AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_PORTABLE_PACKAGE_ALREADY_EXISTS);
-                }
-                else
-                {
-                    AICLI_LOG(CLI, Info, << "Overriding registry match check...");
-                    context.Reporter.Warn() << Resource::String::PortableRegistryCollisionOverridden << std::endl;
                 }
             }
         }
@@ -203,8 +220,16 @@ namespace AppInstaller::CLI::Workflow
         {
             portableInstaller.RecordToIndex = true;
 
-            // Build a map of installed target path → SHA256 as file entries are created,
-            // so nested installer files that need hardlinks can reuse the hash without re-reading from disk.
+            // Directory install entries own their subtrees; include those contents in collision checks without flattening the entries.
+            PortablePathMap packagePaths;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(installerPath))
+            {
+                const auto relativePath = entry.path().lexically_relative(installerPath);
+                packagePaths.emplace(Filesystem::GetPathKey(relativePath), relativePath);
+            }
+            PortablePathMap linkPaths;
+
+            // Cache hashes by extracted source path; nested executables are hashed on demand.
             std::map<std::filesystem::path, std::string> fileHashes;
 
             for (const auto& entry : std::filesystem::directory_iterator(installerPath))
@@ -220,7 +245,7 @@ namespace AppInstaller::CLI::Workflow
                 else
                 {
                     const PortableFileEntry& fileEntry = entries.emplace_back(PortableFileEntry::CreateFileEntry(entryPath, targetPath, {}));
-                    fileHashes[std::filesystem::weakly_canonical(targetPath)] = fileEntry.SHA256;
+                    fileHashes[std::filesystem::weakly_canonical(entryPath)] = fileEntry.SHA256;
                 }
             }
 
@@ -252,14 +277,31 @@ namespace AppInstaller::CLI::Workflow
 
                 // If alias differs from original filename, create hardlink
                 // Hardlink will be placed in the same directory as the original file to avoid pathing issues and same-volume restrictions
-                if (commandAlias != originalFilename)
+                if (!Filesystem::PathEqualsCaseInsensitive(commandAlias, originalFilename))
                 {
-                    std::filesystem::path hardlinkPath = targetPath.parent_path() / commandAlias;
-                    auto it = fileHashes.find(std::filesystem::weakly_canonical(targetPath));
-                    THROW_HR_IF_MSG(APPINSTALLER_CLI_ERROR_PORTABLE_INSTALL_FAILED, it == fileHashes.end(), "Hash not found for hardlink target: %ls", targetPath.c_str());
-                    entries.emplace_back(PortableFileEntry::CreateHardlinkEntry(hardlinkPath, targetPath, it->second));
+                    const bool addHardlink = AddPortableAlias(context, packagePaths, relativeFilePath.parent_path() / commandAlias, relativeFilePath);
+                    AICLI_RETURN_VALUE_IF_TERMINATED(context, {});
+                    if (addHardlink)
+                    {
+                        std::filesystem::path hardlinkPath = targetPath.parent_path() / commandAlias;
+                        const auto sourcePath = std::filesystem::weakly_canonical(installerPath / relativeFilePath);
+                        auto it = fileHashes.find(sourcePath);
+                        if (it == fileHashes.end())
+                        {
+                            THROW_HR_IF_MSG(APPINSTALLER_CLI_ERROR_PORTABLE_INSTALL_FAILED, !std::filesystem::is_regular_file(sourcePath),
+                                "Portable hardlink source is not a regular file: %ls", sourcePath.c_str());
+                            it = fileHashes.emplace(sourcePath, SHA256::ConvertToString(SHA256::ComputeHashFromFile(sourcePath))).first;
+                        }
+                        entries.emplace_back(PortableFileEntry::CreateHardlinkEntry(hardlinkPath, targetPath, it->second));
+                    }
                 }
-                entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(symlinkDirectory / commandAlias, targetPath));
+                const auto linkPath = symlinkDirectory / commandAlias;
+                const bool addLink = AddPortableAlias(context, linkPaths, linkPath, relativeFilePath);
+                AICLI_RETURN_VALUE_IF_TERMINATED(context, {});
+                if (addLink)
+                {
+                    entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(linkPath, targetPath));
+                }
             }
         }
         else
@@ -295,7 +337,7 @@ namespace AppInstaller::CLI::Workflow
             entries.emplace_back(PortableFileEntry::CreateFileEntry(installerPath, targetFullPath, fileSha256));
 
             // If alias differs from original filename, create hardlink
-            if (commandAlias != originalFilename)
+            if (!Filesystem::PathEqualsCaseInsensitive(commandAlias, originalFilename))
             {
                 std::filesystem::path hardlinkPath = targetInstallDirectory / commandAlias;
                 entries.emplace_back(PortableFileEntry::CreateHardlinkEntry(hardlinkPath, targetFullPath, fileSha256));
@@ -314,6 +356,7 @@ namespace AppInstaller::CLI::Workflow
             AICLI_RETURN_IF_TERMINATED(context << EnsureNotRunningWithNonDefaultFullToken);
         }
 
+        bool installAttempted = false;
         try
         {
             context.Reporter.Info() << Resource::String::InstallFlowStartingPackageInstall << std::endl;
@@ -336,6 +379,7 @@ namespace AppInstaller::CLI::Workflow
                 }
             }
 
+            installAttempted = true;
             portableInstaller.Install();
             context.Add<Execution::Data::CorrelatedAppsAndFeaturesEntries>({ portableInstaller.GetAppsAndFeaturesEntry() });
             context.Add<Execution::Data::OperationReturnCode>(ERROR_SUCCESS);
@@ -345,12 +389,19 @@ namespace AppInstaller::CLI::Workflow
         {
             context.Add<Execution::Data::OperationReturnCode>(Workflow::HandleException(context, std::current_exception()));
 
-            if (!portableInstaller.IsUpdate())
+            if (installAttempted && !portableInstaller.IsUpdate() && portableInstaller.HasRegistrationWrites())
             {
                 context.Reporter.Warn() << Resource::String::PortableInstallFailed << std::endl;
-                portableInstaller.PrepareForCleanUp();
-                portableInstaller.Uninstall();
-                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_PORTABLE_UNINSTALL_FAILED);
+                try
+                {
+                    portableInstaller.PrepareForCleanUp();
+                    portableInstaller.Uninstall();
+                }
+                catch (...)
+                {
+                    AICLI_LOG(CLI, Error, << "Portable install cleanup failed.");
+                    Workflow::HandleException(context, std::current_exception());
+                }
             }
         }
     }
