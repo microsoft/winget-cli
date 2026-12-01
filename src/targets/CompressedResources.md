@@ -104,3 +104,10 @@ fails the custom build; there is no raw-JSON fallback. `-TouchOutputs` is used b
 native custom-build tracking to make declared output timestamps current after a
 successful invocation. Standalone generator runs avoid rewriting unchanged
 payloads and resource scripts.
+
+After switching from the original resource scripts to generated scripts, or
+upgrading the compiler toolset, stale `rc.*.tlog` entries can prevent Visual
+Studio from skipping an otherwise up-to-date project. Set MSBuild project build
+output verbosity to Detailed and check the reported reason. If it names a
+missing header from an old toolset under an obsolete resource-script input,
+Clean/Rebuild the affected projects once to refresh native tracking.
