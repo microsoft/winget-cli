@@ -13,7 +13,7 @@ function Assert-True {
     if (-not $Condition) { throw $Message }
 }
 
-function Assert-Fails {
+function Assert-Failure {
     param([scriptblock] $Action, [string] $Message)
     try { & $Action }
     catch {
@@ -45,7 +45,7 @@ function Read-ResourceIdentifier {
     return $identifier.ToString()
 }
 
-function Assert-CompiledResourceIdentifiers {
+function Assert-CompiledResourceIdentifier {
     param([string] $Script, [string[]] $Expected)
     $compiled = [IO.Path]::ChangeExtension($Script, '.res')
     & $ResourceCompiler /nologo /fo $compiled $Script
@@ -95,7 +95,16 @@ try {
     $json = $json.Replace('\u00e9', [string][char]0x00E9)
     $expected = $expected.Replace('\u00e9', [string][char]0x00E9)
     [IO.File]::WriteAllBytes($source, ([byte[]](0xEF, 0xBB, 0xBF) + $utf8.GetBytes($json)))
-    & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json -TestOriginalResources
+    $originalLibraryPath = $env:LIB
+    $testLibraryPath = (Join-Path $root 'missing native libraries') + ';' + $root
+    try {
+        $env:LIB = $testLibraryPath
+        & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json -TestOriginalResources
+        Assert-True ($env:LIB -ceq $testLibraryPath) 'Generator changed the inherited native library path.'
+    }
+    finally {
+        $env:LIB = $originalLibraryPath
+    }
     $report = Read-Report $output
     Assert-True ($report.Resources.Count -eq 1) 'Expected one packed JSON resource.'
     $payload = $report.Resources[0].Payload
@@ -104,7 +113,7 @@ try {
     $generatedScript = Join-Path $output 'input resources.rc'
     Assert-True ([IO.File]::ReadAllText($generatedScript).Contains('101 ORIGINAL_901 ')) 'Missing original test resource.'
     if ($ResourceCompiler) {
-        Assert-CompiledResourceIdentifiers $generatedScript @('#901/#101', 'ORIGINAL_901/#101')
+        Assert-CompiledResourceIdentifier $generatedScript @('#901/#101', 'ORIGINAL_901/#101')
     }
 
     $timestamp = [DateTime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
@@ -115,7 +124,7 @@ try {
     Assert-True ([IO.File]::GetLastWriteTimeUtc($payload) -eq $timestamp) 'Unchanged payload was rewritten.'
     Assert-True ([IO.File]::GetLastWriteTimeUtc($generatedScript) -eq $timestamp) 'Unchanged resource script was rewritten.'
     & $generator -ResourceScript $script -OutputDirectory ($output + '\') -Preprocess Json -TestOriginalResources
-    Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $root -Preprocess Json } 'dedicated output directory'
+    Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $root -Preprocess Json } 'dedicated output directory'
     & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json -TestOriginalResources -TouchOutputs
     foreach ($path in [IO.File]::ReadAllLines((Join-Path $output 'outputs.list'))) {
         Assert-True ([IO.File]::GetLastWriteTimeUtc($path) -gt $timestamp) 'Build output timestamp was not refreshed.'
@@ -128,11 +137,11 @@ try {
 
     foreach ($invalid in @('{ "bad": }', '{ "string": "unterminated }', '/* comment */ {}', '{ "number": 1 2 }', '')) {
         [IO.File]::WriteAllText($source, $invalid, $utf8)
-        Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
+        Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $output 'resources.stamp'))) 'Failed generation retained a success stamp.'
     }
     [IO.File]::WriteAllBytes($source, [byte[]](0xFF, 0xFE, 0xFF))
-    Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
+    Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
     [IO.File]::WriteAllText($source, '{ "updated": true }', $utf8)
     & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json
     Assert-BytesEqual $utf8.GetBytes('{"updated":true}') ([WinGet.Build.CompressedResources]::Unpack([IO.File]::ReadAllBytes($payload)))
@@ -146,15 +155,15 @@ try {
     $binaryPayload = $report.Resources[1].Payload
     $binaryPacked = [IO.File]::ReadAllBytes($binaryPayload)
     Assert-BytesEqual $binaryBytes ([WinGet.Build.CompressedResources]::Unpack($binaryPacked))
-    Assert-Fails { [WinGet.Build.CompressedResources]::Unpack([byte[]](0, 0, 0)) } 'decompressed resource size'
-    Assert-Fails { [WinGet.Build.CompressedResources]::Unpack([byte[]]$binaryPacked[0..($binaryPacked.Length - 2)]) } ''
-    Assert-Fails { [WinGet.Build.CompressedResources]::Pack([byte[]]@()) } 'must not be empty'
+    Assert-Failure { [WinGet.Build.CompressedResources]::Unpack([byte[]](0, 0, 0)) } 'decompressed resource size'
+    Assert-Failure { [WinGet.Build.CompressedResources]::Unpack([byte[]]$binaryPacked[0..($binaryPacked.Length - 2)]) } ''
+    Assert-Failure { [WinGet.Build.CompressedResources]::Pack([byte[]]@()) } 'must not be empty'
 
     [IO.File]::WriteAllText($script, '101 901 "input schema.json"', $utf8)
     & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json
     Assert-True (-not (Test-Path -LiteralPath $binaryPayload)) 'Removed resource left a stale payload.'
     [IO.File]::WriteAllText($script, '101 901 "missing.json"', $utf8)
-    Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
+    Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Packing resource'
 
     foreach ($newline in @("`n", "`r`n")) {
         $inline = @('102 901 BEGIN', '    0x0000, 0x0000', 'END') -join $newline
@@ -165,13 +174,13 @@ try {
         Assert-BytesEqual $binaryBytes ([WinGet.Build.CompressedResources]::Unpack([IO.File]::ReadAllBytes($report.Resources[0].Payload)))
         Assert-True ([IO.File]::ReadAllText($generatedScript).Contains($inline)) 'Inline resource content changed.'
         if ($ResourceCompiler) {
-            Assert-CompiledResourceIdentifiers $generatedScript @('#901/#101', '#901/#102')
+            Assert-CompiledResourceIdentifier $generatedScript @('#901/#101', '#901/#102')
         }
 
         [IO.File]::WriteAllText($script, ('101 901 "input schema.json"' + $newline + $inline + $newline), $utf8)
-        Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
+        Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
         [IO.File]::WriteAllText($script, ('101 901 "input schema.json"' + $newline + '102 901 UNSUPPORTED_PATH_MACRO' + $newline), $utf8)
-        Assert-Fails { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
+        Assert-Failure { & $generator -ResourceScript $script -OutputDirectory $output -Preprocess Json } 'Unsupported resource declaration'
     }
 
     [IO.File]::WriteAllText($script, '101 901 "input schema.json"', $utf8)
@@ -201,7 +210,7 @@ try {
         $testResources = Join-Path $repo 'src\AppInstallerCLITests\CompressedResources.rc'
         $testOutput = Join-Path $root 'native test resources'
         & $generator -ResourceScript $testResources -OutputDirectory $testOutput -TestOriginalResources
-        Assert-CompiledResourceIdentifiers (Join-Path $testOutput 'CompressedResources.rc') @(
+        Assert-CompiledResourceIdentifier (Join-Path $testOutput 'CompressedResources.rc') @(
             'COMPRESSED_RESOURCE_TEST/BINARY', 'ORIGINAL_COMPRESSED_RESOURCE_TEST/BINARY',
             'COMPRESSED_RESOURCE_TEST/INVALID_JSON', 'ORIGINAL_COMPRESSED_RESOURCE_TEST/INVALID_JSON',
             'COMPRESSED_RESOURCE_TEST/CORRUPT'
