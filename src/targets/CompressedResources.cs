@@ -145,7 +145,7 @@ namespace WinGet.Build
                 }
                 else if (character != ' ' && character != '\t' && character != '\r' && character != '\n')
                 {
-                    if ("{}[],:.-+0123456789eEtruefalsnul".IndexOf(character) < 0)
+                    if (("{}[],:.-+0123456789eE" + "true" + "false" + "null").IndexOf(character) < 0)
                     {
                         throw new InvalidDataException("Unexpected character outside JSON string.");
                     }

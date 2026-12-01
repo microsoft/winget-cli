@@ -207,6 +207,7 @@ NNN
 NOCASE
 NOCLOSEPROCESS
 nodiscard
+nologo
 NOMINMAX
 nonexistentsetting
 norestart
@@ -370,6 +371,7 @@ testsettingname
 TEXTFORMAT
 TEXTINCLUDE
 threadpool
+tlog
 TOCTOU
 toolsets
 tpl

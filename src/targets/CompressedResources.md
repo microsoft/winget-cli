@@ -19,8 +19,8 @@ its source payloads in the dependency list:
 ```
 
 `None` compresses arbitrary bytes. `Json` first validates UTF-8 JSON and removes
-only whitespace outside strings; it does not reserialize numbers or remove
-descriptions. Do not select `Json` for a collection containing non-JSON payloads.
+only whitespace outside strings; it does not change number representations or
+remove descriptions. Do not select `Json` for a collection containing non-JSON payloads.
 Empty payloads are rejected. Only simple, single-line declarations with literal
 file paths are supported; resource path macros and resource flags are rejected.
 Inline `BEGIN` data in a `None` collection is left uncompressed, so its callers
