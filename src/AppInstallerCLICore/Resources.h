@@ -575,6 +575,7 @@ namespace AppInstaller::CLI::Resource
         WINGET_DEFINE_RESOURCE_STRINGID(PortableLinksMachine);
         WINGET_DEFINE_RESOURCE_STRINGID(PortableLinksUser);
         WINGET_DEFINE_RESOURCE_STRINGID(PortablePackageAlreadyExists);
+        WINGET_DEFINE_RESOURCE_STRINGID(PortablePathEntryPreserved);
         WINGET_DEFINE_RESOURCE_STRINGID(PortableRegistryCollisionOverridden);
         WINGET_DEFINE_RESOURCE_STRINGID(PortableRoot);
         WINGET_DEFINE_RESOURCE_STRINGID(PortableRoot86);

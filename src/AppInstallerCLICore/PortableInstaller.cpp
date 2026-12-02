@@ -11,6 +11,7 @@
 #include <AppInstallerErrors.h>
 #include <AppInstallerRuntime.h>
 #include <Workflows/WorkflowBase.h>
+#include <set>
 
 using namespace AppInstaller::Utility;
 using namespace AppInstaller::Registry;
@@ -24,6 +25,18 @@ using namespace AppInstaller::CLI::Workflow;
 
 namespace AppInstaller::CLI::Portable
 {
+    namespace
+    {
+        bool PathSpellingEquals(const std::filesystem::path& left, const std::filesystem::path& right)
+        {
+            const auto leftName = left.lexically_normal().native();
+            const auto rightName = right.lexically_normal().native();
+            const int comparison = CompareStringOrdinal(leftName.c_str(), -1, rightName.c_str(), -1, TRUE);
+            THROW_LAST_ERROR_IF(comparison == 0);
+            return comparison == CSTR_EQUAL;
+        }
+    }
+
     std::filesystem::path GetPortableLinksLocation(Manifest::ScopeEnum scope)
     {
         if (scope == Manifest::ScopeEnum::Machine)
@@ -68,6 +81,24 @@ namespace AppInstaller::CLI::Portable
                 if (!SHA256::AreEqual(fileHash, SHA256::ConvertToBytes(entry.SHA256)))
                 {
                     AICLI_LOG(CLI, Warning, << "File hash does not match ARP Entry. Expected: " << entry.SHA256 << " Actual: " << SHA256::ConvertToString(fileHash));
+                    return false;
+                }
+            }
+        }
+        else if (fileType == PortableFileType::Hardlink)
+        {
+            const auto status = std::filesystem::symlink_status(filePath);
+            if (status.type() != std::filesystem::file_type::not_found && !std::filesystem::is_regular_file(status))
+            {
+                AICLI_LOG(CLI, Warning, << "Portable alias is no longer a regular file: " << filePath);
+                return false;
+            }
+            if (std::filesystem::is_regular_file(status) && !entry.SHA256.empty())
+            {
+                const auto fileHash = SHA256::ComputeHashFromFile(filePath);
+                if (!SHA256::AreEqual(fileHash, SHA256::ConvertToBytes(entry.SHA256)))
+                {
+                    AICLI_LOG(CLI, Warning, << "Portable alias hash does not match index or ARP entry: " << filePath);
                     return false;
                 }
             }
@@ -176,7 +207,18 @@ namespace AppInstaller::CLI::Portable
         const auto& filePath = entry.GetFilePath();
         PortableFileType fileType = entry.FileType;
 
-        if (fileType == PortableFileType::File && std::filesystem::exists(filePath))
+        THROW_HR_IF(APPINSTALLER_CLI_ERROR_PORTABLE_UNINSTALL_FAILED,
+            fileType != PortableFileType::File && fileType != PortableFileType::Hardlink &&
+            fileType != PortableFileType::Symlink && fileType != PortableFileType::Directory);
+
+        if (fileType == PortableFileType::Hardlink)
+        {
+            const auto status = std::filesystem::symlink_status(filePath);
+            THROW_HR_IF(APPINSTALLER_CLI_ERROR_PORTABLE_UNINSTALL_FAILED,
+                status.type() != std::filesystem::file_type::not_found && !std::filesystem::is_regular_file(status));
+        }
+
+        if ((fileType == PortableFileType::File || fileType == PortableFileType::Hardlink) && std::filesystem::exists(filePath))
         {
             AICLI_LOG(CLI, Info, << "Deleting portable exe at: " << filePath);
             std::filesystem::remove(filePath);
@@ -188,16 +230,6 @@ namespace AppInstaller::CLI::Portable
                 AICLI_LOG(CLI, Info, << "Deleting portable symlink at: " << filePath);
                 std::filesystem::remove(filePath);
             }
-            else if (InstallDirectoryAddedToPath)
-            {
-                // If symlink doesn't exist, check if install directory was added to PATH directly and remove.
-                RemoveFromPathVariable(std::filesystem::path(Utility::ConvertToUTF16(entry.SymlinkTarget)).parent_path());
-            }
-        }
-        else if (fileType == PortableFileType::Symlink && Filesystem::SymlinkExists(filePath))
-        {
-            AICLI_LOG(CLI, Info, << "Deleting portable symlink at: " << filePath);
-            std::filesystem::remove(filePath);
         }
         else if (fileType == PortableFileType::Directory && std::filesystem::exists(filePath))
         {
@@ -209,6 +241,32 @@ namespace AppInstaller::CLI::Portable
     // TODO: Optimize by applying the difference between expected and desired state.
     void PortableInstaller::ApplyDesiredState()
     {
+        // Old records identify possible fallback directories, but not ownership of their PATH entries.
+        std::set<std::filesystem::path> preservedPathDirectories;
+        if (InstallDirectoryAddedToPath && !InstallLocation.empty())
+        {
+            preservedPathDirectories.insert(InstallLocation);
+        }
+        for (const auto& entry : m_expectedEntries)
+        {
+            if (entry.FileType == PortableFileType::Symlink && !Filesystem::SymlinkExists(entry.GetFilePath()))
+            {
+                const auto directory = std::filesystem::path(ConvertToUTF16(entry.SymlinkTarget)).parent_path();
+                if (!directory.empty())
+                {
+                    preservedPathDirectories.insert(directory);
+                }
+            }
+        }
+        for (const auto& directory : preservedPathDirectories)
+        {
+            if (!PathSpellingEquals(directory, GetPortableLinksLocation(GetScope())))
+            {
+                AICLI_LOG(CLI, Warning, << "Preserving unverified portable PATH entries for: " << directory);
+                m_stream << Resource::String::PortablePathEntryPreserved(Utility::LocIndView{ directory.u8string() }) << std::endl;
+            }
+        }
+
         std::filesystem::path existingIndexPath = InstallLocation / GetPortableIndexFileName();
         if (std::filesystem::exists(existingIndexPath))
         {
@@ -275,6 +333,12 @@ namespace AppInstaller::CLI::Portable
         if (!TargetInstallLocation.empty() && TargetInstallLocation != InstallLocation)
         {
             RemoveInstallDirectory();
+        }
+
+        // Incoming publication must not inherit a previous version's fallback decision.
+        if (!m_desiredEntries.empty() && InstallDirectoryAddedToPath)
+        {
+            CommitToARPEntry(PortableValueName::InstallDirectoryAddedToPath, InstallDirectoryAddedToPath = false);
         }
 
         if (RecordToIndex)
@@ -345,10 +409,7 @@ namespace AppInstaller::CLI::Portable
 
         RemoveInstallDirectory();
 
-        if (!InstallDirectoryAddedToPath)
-        {
-            RemoveFromPathVariable(GetPortableLinksLocation(GetScope()));
-        }
+        RemoveFromPathVariable(GetPortableLinksLocation(GetScope()));
 
         m_portableARPEntry.Delete();
         AICLI_LOG(CLI, Info, << "PortableARPEntry deleted.");
@@ -500,6 +561,25 @@ namespace AppInstaller::CLI::Portable
 
             if (!symlinkFullPath.empty())
             {
+                if (!targetFullPath.empty())
+                {
+                    const auto alias = InstallLocation / symlinkFullPath.filename();
+                    // Inspect the alias itself before canonicalizing; never follow a replacement symlink.
+                    if (std::filesystem::is_regular_file(std::filesystem::symlink_status(alias)))
+                    {
+                        const auto canonicalAlias = std::filesystem::weakly_canonical(alias);
+                        // Resolve only the parent; packaged redirection policy can block following the published link.
+                        if (!PathSpellingEquals(canonicalAlias, std::filesystem::weakly_canonical(targetFullPath)) &&
+                            !PathSpellingEquals(canonicalAlias, std::filesystem::weakly_canonical(symlinkFullPath.parent_path()) / symlinkFullPath.filename()))
+                        {
+                            PortableFileEntry aliasEntry;
+                            aliasEntry.FileType = PortableFileType::Hardlink;
+                            aliasEntry.SetFilePath(canonicalAlias);
+                            aliasEntry.SHA256 = SHA256;
+                            m_expectedEntries.emplace_back(std::move(aliasEntry));
+                        }
+                    }
+                }
                 m_expectedEntries.emplace_back(std::move(PortableFileEntry::CreateSymlinkEntry(symlinkFullPath, targetFullPath)));
             }
         }

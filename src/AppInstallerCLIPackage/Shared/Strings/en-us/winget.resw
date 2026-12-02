@@ -1483,6 +1483,10 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="PortableAliasAdded" xml:space="preserve">
     <value>Command line alias added:</value>
   </data>
+  <data name="PortablePathEntryPreserved" xml:space="preserve">
+    <value>Review PATH for '{0}'. Existing entries were preserved because WinGet cannot establish their ownership. Remove them manually only if they are no longer needed.</value>
+    <comment>{Locked="PATH","WinGet","{0}"} Displayed during portable cleanup when old installation records cannot establish ownership of a possible PATH entry. {0} is the package directory to review; it is not necessarily the exact text stored in PATH. Unrelated or still-needed entries must be preserved.</comment>
+  </data>
   <data name="PortableLinksMachine" xml:space="preserve">
     <value>Portable Links Directory (Machine)</value>
   </data>

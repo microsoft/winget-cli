@@ -34,7 +34,7 @@ namespace AppInstaller::Registry::Environment
 
         void EnsurePathValueEndsWithSemicolon(std::string& value)
         {
-            if (value.back() != ';')
+            if (!value.empty() && value.back() != ';')
             {
                 value += ';';
             }
@@ -105,19 +105,40 @@ namespace AppInstaller::Registry::Environment
     {
         THROW_HR_IF(E_ACCESSDENIED, m_readOnly);
 
-        if (Contains(target))
+        std::string targetString = Normalize(target.u8string());
+        if (!targetString.empty() && targetString.back() == ';')
         {
-            std::string targetString = Normalize(target.u8string());
-            std::string pathValue = GetPathValue();
-            FindAndReplace(pathValue, targetString, "");
-            FindAndReplace(pathValue, ";;", ";");
-            SetPathValue(pathValue);
-            return true;
+            targetString.pop_back();
         }
-        else
+        THROW_HR_IF(E_INVALIDARG, targetString.empty() || targetString.find(';') != std::string::npos);
+
+        const auto pathValue = GetPathValue();
+        std::string remaining;
+        bool removed = false;
+        size_t start = 0;
+        while (start < pathValue.size())
         {
-            return false;
+            const auto end = pathValue.find(';', start);
+            const auto length = (end == std::string::npos ? pathValue.size() : end) - start;
+            if (pathValue.compare(start, length, targetString) == 0)
+            {
+                removed = true;
+            }
+            else
+            {
+                remaining.append(pathValue, start, length + (end == std::string::npos ? 0 : 1));
+            }
+            if (end == std::string::npos)
+            {
+                break;
+            }
+            start = end + 1;
         }
+        if (removed)
+        {
+            SetPathValue(remaining);
+        }
+        return removed;
     }
 
     bool PathVariable::Append(const std::filesystem::path& target)

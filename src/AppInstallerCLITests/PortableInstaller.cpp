@@ -6,6 +6,7 @@
 #include <AppInstallerErrors.h>
 #include <AppInstallerStrings.h>
 #include <PortableInstaller.h>
+#include <Resources.h>
 #include <Public/AppInstallerArchitecture.h>
 #include <winget/Filesystem.h>
 #include <winget/Manifest.h>
@@ -27,6 +28,315 @@ using namespace AppInstaller::Repository::Microsoft::Schema;
 using namespace AppInstaller::Utility;
 using namespace AppInstaller::CLI::Workflow;
 using namespace TestCommon;
+
+namespace
+{
+    struct PreviewLinksOverride
+    {
+        PreviewLinksOverride(const std::filesystem::path& links) :
+            m_original(AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation))
+        {
+            AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, links);
+        }
+
+        ~PreviewLinksOverride()
+        {
+            AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, m_original);
+        }
+
+    private:
+        AppInstaller::Filesystem::PathDetails m_original;
+    };
+
+    PortableFileEntry PreviewAliasEntry(const std::filesystem::path& alias, const std::string& hash)
+    {
+        PortableFileEntry result;
+        // Persisted by released 1.30 previews, including when alias creation fell back to copying.
+        result.FileType = static_cast<PortableFileType>(4);
+        result.SetFilePath(std::filesystem::weakly_canonical(alias));
+        result.SHA256 = hash;
+        return result;
+    }
+}
+
+TEST_CASE("PortableInstaller_PreviewAliasTransitions", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const int layout = GENERATE(0, 1, 2);
+    const int publication = GENERATE(0, 1, 2, 3);
+    const bool copiedAlias = GENERATE(false, true);
+    const bool upgrade = GENERATE(false, true);
+    CAPTURE(layout, publication, copiedAlias, upgrade);
+    const bool indexed = layout != 0;
+    const bool nested = layout == 2;
+    const bool missingLink = publication == 1 || publication == 3;
+    TempDirectory root("PreviewPortableRoot", true);
+    TempDirectory links("PreviewPortableLinks", true);
+    TempDirectory nextRoot("PreviewPortableUpgrade", true);
+    const auto linksPath = publication == 2 ? root.GetPath() : links.GetPath();
+    PreviewLinksOverride linksOverride(linksPath);
+    const auto original = root.GetPath() / (nested ? L"bin\\original.exe" : L"original.exe");
+    const auto alias = original.parent_path() / L"command.exe";
+    const auto published = linksPath / L"command.exe";
+    std::filesystem::create_directories(original.parent_path());
+    { std::ofstream out(original); out << "preview payload"; }
+    const auto hash = SHA256::ConvertToString(SHA256::ComputeHashFromFile(original));
+    if (alias != published)
+    {
+        if (copiedAlias)
+        {
+            std::filesystem::copy_file(original, alias);
+        }
+        else
+        {
+            std::filesystem::create_hard_link(original, alias);
+        }
+    }
+    if (!missingLink)
+    {
+        std::filesystem::create_symlink(original, published);
+    }
+    const auto userFile = root.GetPath() / L"keep.txt";
+    { std::ofstream out(userFile); out << "user data"; }
+    const auto userHash = SHA256::ComputeHashFromFile(userFile);
+    const auto foreignLink = linksPath / L"foreign.exe";
+    std::filesystem::create_symlink(userFile, foreignLink);
+    PathVariable pathVariable(ScopeEnum::User);
+    REQUIRE(pathVariable.Append(linksPath));
+    REQUIRE(pathVariable.Append(std::filesystem::path{ linksPath.wstring() + L"-backup" }));
+    if (missingLink)
+    {
+        REQUIRE(pathVariable.Append(original.parent_path()));
+    }
+    const auto originalPath = pathVariable.GetPathValue();
+    const std::string productCode = "PortablePreviewTransition";
+    PortableARPEntry registration(ScopeEnum::User, Architecture::X64, productCode);
+    registration.SetValue(PortableValueName::InstallLocation, root.GetPath().wstring());
+    registration.SetValue(PortableValueName::PortableTargetFullPath, original.wstring());
+    registration.SetValue(PortableValueName::PortableSymlinkFullPath, published.wstring());
+    registration.SetValue(PortableValueName::SHA256, hash);
+    bool fallback = publication == 1;
+    registration.SetValue(PortableValueName::InstallDirectoryAddedToPath, fallback);
+    const auto indexPath = root.GetPath() / ConvertToUTF16(productCode + ".db");
+    if (indexed)
+    {
+        auto index = PortableIndex::CreateNew(indexPath.u8string());
+        if (nested)
+        {
+            index.AddPortableFile(PortableFileEntry::CreateDirectoryEntry({}, original.parent_path()));
+        }
+        else
+        {
+            index.AddPortableFile(PortableFileEntry::CreateFileEntry({}, original, hash));
+        }
+        if (alias != published)
+        {
+            index.AddPortableFile(PreviewAliasEntry(alias, hash));
+        }
+        index.AddPortableFile(PortableFileEntry::CreateSymlinkEntry(published, original));
+    }
+
+    PortableInstaller installer(ScopeEnum::User, Architecture::X64, productCode);
+    REQUIRE(installer.VerifyExpectedState());
+    if (upgrade)
+    {
+        TempFile source("PortableRollbackUpgrade.exe");
+        { std::ofstream out(source.GetPath()); out << "replacement payload"; }
+        const auto nextTarget = nextRoot.GetPath() / L"new-command.exe";
+        const auto nextLink = linksPath / L"new-command.exe";
+        installer.TargetInstallLocation = nextRoot.GetPath();
+        installer.IsUpdate = true;
+        installer.RecordToIndex = indexed;
+        installer.SetDesiredState({
+            PortableFileEntry::CreateFileEntry(source.GetPath(), nextTarget, {}),
+            PortableFileEntry::CreateSymlinkEntry(nextLink, nextTarget) });
+        installer.Install(OperationType::Upgrade);
+        REQUIRE(std::filesystem::exists(nextTarget));
+        REQUIRE(AppInstaller::Filesystem::VerifySymlink(nextLink, nextTarget));
+        REQUIRE_FALSE(std::filesystem::exists(original));
+        REQUIRE_FALSE(std::filesystem::exists(alias));
+        REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(published));
+        PortableInstaller afterUpgrade(ScopeEnum::User, Architecture::X64, productCode);
+        REQUIRE(afterUpgrade.VerifyExpectedState());
+        afterUpgrade.Uninstall();
+        REQUIRE_FALSE(std::filesystem::exists(nextTarget));
+        REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(nextLink));
+    }
+    else
+    {
+        installer.Uninstall();
+    }
+
+    REQUIRE_FALSE(std::filesystem::exists(original));
+    REQUIRE_FALSE(std::filesystem::exists(alias));
+    REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(published));
+    REQUIRE_FALSE(std::filesystem::exists(indexPath));
+    REQUIRE_FALSE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+    REQUIRE(SHA256::AreEqual(userHash, SHA256::ComputeHashFromFile(userFile)));
+    REQUIRE(AppInstaller::Filesystem::VerifySymlink(foreignLink, userFile));
+    REQUIRE(pathVariable.GetPathValue() == originalPath);
+    if (missingLink)
+    {
+        const auto message = AppInstaller::CLI::Resource::String::PortablePathEntryPreserved(
+            LocIndView{ original.parent_path().u8string() }).get();
+        REQUIRE(installer.GetOutputMessage().find(message) != std::string::npos);
+    }
+}
+
+TEST_CASE("PortableInstaller_PreviewAliasDoesNotFollowPublishedLink", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    TempDirectory root("PreviewLinkTraversalRoot", true);
+    TempDirectory links("PreviewLinkTraversalLinks", true);
+    PreviewLinksOverride linksOverride(links.GetPath());
+    const auto original = root.GetPath() / L"original.exe";
+    const auto alias = root.GetPath() / L"command.exe";
+    const auto published = links.GetPath() / L"command.exe";
+    { std::ofstream out(original); out << "preview payload"; }
+    const auto hash = SHA256::ConvertToString(SHA256::ComputeHashFromFile(original));
+    std::filesystem::create_hard_link(original, alias);
+    std::filesystem::create_symlink(published, published);
+    // A looping link makes accidental traversal fail even outside a packaged process.
+    REQUIRE_THROWS_AS(std::filesystem::weakly_canonical(published), std::filesystem::filesystem_error);
+    const std::string productCode = "PortablePreviewLinkTraversal";
+    PortableARPEntry registration(ScopeEnum::User, Architecture::X64, productCode);
+    registration.SetValue(PortableValueName::InstallLocation, root.GetPath().wstring());
+    registration.SetValue(PortableValueName::PortableTargetFullPath, original.wstring());
+    registration.SetValue(PortableValueName::PortableSymlinkFullPath, published.wstring());
+    registration.SetValue(PortableValueName::SHA256, hash);
+
+    PortableInstaller installer(ScopeEnum::User, Architecture::X64, productCode);
+    REQUIRE_FALSE(installer.VerifyExpectedState());
+    REQUIRE(SHA256::ConvertToString(SHA256::ComputeHashFromFile(alias)) == hash);
+    REQUIRE(std::filesystem::read_symlink(published) == published);
+    REQUIRE(std::filesystem::remove(published));
+    std::filesystem::create_symlink(original, published);
+    REQUIRE(installer.VerifyExpectedState());
+    installer.Uninstall();
+    REQUIRE_FALSE(std::filesystem::exists(original));
+    REQUIRE_FALSE(std::filesystem::exists(alias));
+    REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(published));
+    REQUIRE_FALSE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+}
+
+TEST_CASE("PortableInstaller_PreviewAliasVerification", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const bool indexed = GENERATE(false, true);
+    TempDirectory root("PreviewModifiedRoot", true);
+    TempDirectory links("PreviewModifiedLinks", true);
+    PreviewLinksOverride linksOverride(links.GetPath());
+    const auto original = root.GetPath() / L"original.exe";
+    const auto alias = root.GetPath() / L"command.exe";
+    { std::ofstream out(original); out << "original payload"; }
+    const auto hash = SHA256::ConvertToString(SHA256::ComputeHashFromFile(original));
+    { std::ofstream out(alias); out << "user replacement"; }
+    const auto replacementHash = SHA256::ComputeHashFromFile(alias);
+    const std::string productCode = "PortablePreviewModified";
+    PortableARPEntry registration(ScopeEnum::User, Architecture::X64, productCode);
+    registration.SetValue(PortableValueName::InstallLocation, root.GetPath().wstring());
+    registration.SetValue(PortableValueName::PortableTargetFullPath, original.wstring());
+    registration.SetValue(PortableValueName::PortableSymlinkFullPath, (links.GetPath() / L"command.exe").wstring());
+    registration.SetValue(PortableValueName::SHA256, hash);
+    if (indexed)
+    {
+        auto index = PortableIndex::CreateNew((root.GetPath() / ConvertToUTF16(productCode + ".db")).u8string());
+        index.AddPortableFile(PortableFileEntry::CreateFileEntry({}, original, hash));
+        index.AddPortableFile(PreviewAliasEntry(alias, hash));
+    }
+    PortableInstaller installer(ScopeEnum::User, Architecture::X64, productCode);
+    REQUIRE_FALSE(installer.VerifyExpectedState());
+    REQUIRE(SHA256::AreEqual(replacementHash, SHA256::ComputeHashFromFile(alias)));
+    REQUIRE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+}
+
+TEST_CASE("PortableInstaller_PreviewCleanupFailureRetainsRecords", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const bool unknownType = GENERATE(false, true);
+    TempDirectory root("PreviewLockedRoot", true);
+    TempDirectory links("PreviewLockedLinks", true);
+    PreviewLinksOverride linksOverride(links.GetPath());
+    const auto alias = root.GetPath() / L"command.exe";
+    { std::ofstream out(alias); out << "locked alias"; }
+    const auto hash = SHA256::ConvertToString(SHA256::ComputeHashFromFile(alias));
+    const std::string productCode = "PortablePreviewLocked";
+    PortableARPEntry registration(ScopeEnum::User, Architecture::X64, productCode);
+    registration.SetValue(PortableValueName::InstallLocation, root.GetPath().wstring());
+    const auto indexPath = root.GetPath() / ConvertToUTF16(productCode + ".db");
+    auto entry = PreviewAliasEntry(alias, hash);
+    if (unknownType)
+    {
+        entry.FileType = static_cast<PortableFileType>(99);
+    }
+    {
+        auto index = PortableIndex::CreateNew(indexPath.u8string());
+        index.AddPortableFile(entry);
+    }
+    wil::unique_hfile lock;
+    if (!unknownType)
+    {
+        lock.reset(CreateFileW(alias.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        REQUIRE(lock);
+    }
+    PortableInstaller installer(ScopeEnum::User, Architecture::X64, productCode);
+    REQUIRE_THROWS(installer.Uninstall());
+    REQUIRE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+    REQUIRE(std::filesystem::exists(alias));
+    {
+        auto index = PortableIndex::Open(indexPath.u8string(), SQLiteStorageBase::OpenDisposition::Read);
+        REQUIRE(index.Exists(entry));
+    }
+    if (!unknownType)
+    {
+        lock.reset();
+        PortableInstaller retry(ScopeEnum::User, Architecture::X64, productCode);
+        REQUIRE(retry.VerifyExpectedState());
+        retry.Uninstall();
+        REQUIRE_FALSE(std::filesystem::exists(alias));
+        REQUIRE_FALSE(std::filesystem::exists(indexPath));
+        REQUIRE_FALSE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+    }
+}
+
+TEST_CASE("PortableInstaller_PreviewAliasReplacedBySymlink", "[PortableInstaller][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    const bool broken = GENERATE(false, true);
+    TempDirectory root("PreviewReplacedRoot", true);
+    TempDirectory links("PreviewReplacedLinks", true);
+    PreviewLinksOverride linksOverride(links.GetPath());
+    TempFile foreign("PreviewForeignPayload.exe");
+    if (!broken)
+    {
+        std::ofstream out(foreign.GetPath()); out << "same payload";
+    }
+    const auto alias = root.GetPath() / L"command.exe";
+    { std::ofstream out(alias); out << "same payload"; }
+    const auto hash = SHA256::ConvertToString(SHA256::ComputeHashFromFile(alias));
+    const auto entry = PreviewAliasEntry(alias, hash);
+    const std::string productCode = "PortablePreviewReplaced";
+    PortableARPEntry registration(ScopeEnum::User, Architecture::X64, productCode);
+    registration.SetValue(PortableValueName::InstallLocation, root.GetPath().wstring());
+    const auto indexPath = root.GetPath() / ConvertToUTF16(productCode + ".db");
+    {
+        auto index = PortableIndex::CreateNew(indexPath.u8string());
+        index.AddPortableFile(entry);
+    }
+    REQUIRE(std::filesystem::remove(alias));
+    std::filesystem::create_symlink(foreign.GetPath(), alias);
+    PortableInstaller installer(ScopeEnum::User, Architecture::X64, productCode);
+    REQUIRE_FALSE(installer.VerifyExpectedState());
+    REQUIRE_THROWS_HR(installer.Uninstall(), APPINSTALLER_CLI_ERROR_PORTABLE_UNINSTALL_FAILED);
+    REQUIRE(AppInstaller::Filesystem::SymlinkExists(alias));
+    REQUIRE(PortableARPEntry(ScopeEnum::User, Architecture::X64, productCode).Exists());
+    auto index = PortableIndex::Open(indexPath.u8string(), SQLiteStorageBase::OpenDisposition::Read);
+    REQUIRE(index.Exists(entry));
+    if (!broken)
+    {
+        REQUIRE(SHA256::ConvertToString(SHA256::ComputeHashFromFile(foreign.GetPath())) == hash);
+    }
+}
 
 TEST_CASE("PortableARPEntry_LazyRegistration", "[PortableInstaller][PortableAliasRegression]")
 {

@@ -18,7 +18,7 @@ namespace AppInstaller::Registry::Environment
         // Checks if the PATH variable contains the target path.
         bool Contains(const std::filesystem::path& target);
 
-        // Returns a value indicating whether the target path was removed from the PATH variable.
+        // Removes complete semicolon-delimited entries, preserving all other PATH text.
         bool Remove(const std::filesystem::path& target);
 
         // Returns a value indicating whether the target path was appended to the PATH variable.

@@ -38,6 +38,8 @@ Added the contract version 30 `InstallOptions.InstallDependenciesOnly` property 
 ## Bug Fixes
 
 ### Minor Bug Fixes
+* Deferred the portable hardlink-alias feature while retaining cleanup compatibility for aliases created by 1.30 previews. Unverifiable package PATH entries are preserved with guidance for manual review.
+* Prevented portable PATH cleanup from changing unrelated entries that share a directory-name prefix.
 * Prevented portable installation preparation failures from creating empty uninstall registrations or cleaning up an existing installation.
 * Allowed portable installation retries to reuse an exact empty uninstall registration left by an earlier failure, without overwriting populated registrations.
 * Fixed REST search results bypassing locally verifiable package filters and selectors. Extra manifests are retrieved only for complete source result sets of three or fewer packages. Normalized name/publisher criteria remain unvalidated client-side.

@@ -154,6 +154,12 @@ namespace TestHook
             AppInstaller::Registry::Environment::TestHook_SetPathVariable_Override({}, {}, {});
         }
 
+        void SetPathValue(AppInstaller::Manifest::ScopeEnum scope, const std::wstring& value)
+        {
+            auto& key = scope == AppInstaller::Manifest::ScopeEnum::Machine ? m_machineKey : m_userKey;
+            key.SetValue(L"Path", value, REG_EXPAND_SZ);
+        }
+
     private:
         wil::unique_hkey m_root;
         AppInstaller::Registry::Key m_userKey;

@@ -13,7 +13,9 @@ namespace AppInstaller::Portable
         Unknown,
         File,
         Directory,
-        Symlink
+        Symlink,
+        // Read compatibility for aliases recorded by 1.30 previews.
+        Hardlink = 4,
     };
 
     // Metadata representation of a portable file placed down during installation
@@ -27,7 +29,8 @@ namespace AppInstaller::Portable
 
         void SetFilePath(const std::filesystem::path& path)
         {
-            if (FileType != PortableFileType::Symlink)
+            // Preserve recorded link locations; canonicalization could follow a replacement symlink.
+            if (FileType != PortableFileType::Symlink && FileType != PortableFileType::Hardlink)
             {
                 m_filePath = std::filesystem::weakly_canonical(path);
             }
