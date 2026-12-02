@@ -63,6 +63,42 @@ namespace AppInstaller::CLI::Execution
         return consumerCodePage != 0 && consumerCodePage != CP_UTF8;
     }
 
+    namespace
+    {
+        // Whether the given standard handle is attached to a console. A character device is not
+        // necessarily a console; NUL is also a character device, and it never interprets the code page.
+        bool IsConsoleStandardHandle(DWORD standardHandle)
+        {
+            DWORD mode = 0;
+            return GetConsoleMode(GetStdHandle(standardHandle), &mode) != FALSE;
+        }
+    }
+
+    ConsoleOutputCPRestore::ConsoleOutputCPRestore(UINT cpToChangeTo) :
+        m_targetCP(cpToChangeTo)
+    {
+        m_previousCP = GetConsoleOutputCP();
+
+        // Change the code page while this process writes either text stream to the console. The
+        // error stream is always UTF-8, and while human readable output is redirected the console
+        // keeps the code page that this process writes that output in, because the consumer chose
+        // it before this process ran.
+        m_changedCodePage = IsConsoleStandardHandle(STD_OUTPUT_HANDLE) || IsConsoleStandardHandle(STD_ERROR_HANDLE);
+
+        if (m_changedCodePage)
+        {
+            LOG_LAST_ERROR_IF(!SetConsoleOutputCP(cpToChangeTo));
+        }
+    }
+
+    ConsoleOutputCPRestore::~ConsoleOutputCPRestore()
+    {
+        if (m_changedCodePage)
+        {
+            SetConsoleOutputCP(m_previousCP);
+        }
+    }
+
     BaseStream::BaseStream(std::ostream& out, bool enabled, bool VTEnabled) :
         m_out(out), m_enabled(enabled), m_VTEnabled(VTEnabled) {}
 

@@ -113,6 +113,14 @@ namespace AppInstaller::CLI::Execution
         // Only do this once and as soon as the channel is determined.
         void SetChannel(Channel channel);
 
+        // Initializes the output encoding of a CLI run: switches the console to UTF-8, captures
+        // the code page that decodes redirected output, and installs the conversion of human
+        // readable output. Only the CLI calls this, so that COM and tests do not change the console.
+        void InitializeOutputEncoding();
+
+        // Sets the encoding of human readable output.
+        void UpdateOutputEncoding(AppInstaller::Settings::OutputEncoding encoding);
+
         // Sets the conversion that applies to the stream's human readable output, if any.
         // Machine readable channels bypass the conversion so that they stay UTF-8.
         void SetOutputEncoding(std::shared_ptr<RedirectedOutputEncoding> outputEncoding);
@@ -225,6 +233,9 @@ namespace AppInstaller::CLI::Execution
         // Gets a stream for output for internal use.
         OutputStream GetBasicOutputStream();
 
+        // Gets the code page that human readable output is written in.
+        UINT GetOutputCodePage(AppInstaller::Settings::OutputEncoding encoding) const;
+
         // Applies the current channel to the output encoding. Every writer sets the state that it
         // needs instead of relying on the last channel that was selected on any reporter.
         void ApplyOutputEncoding();
@@ -236,6 +247,9 @@ namespace AppInstaller::CLI::Execution
 
         Channel m_channel = Channel::Output;
         std::shared_ptr<BaseStream> m_out;
+        // The code page restore is declared before the conversion so that the conversion is
+        // destroyed first, and its final flush happens while the console is still UTF-8.
+        std::unique_ptr<ConsoleOutputCPRestore> m_consoleCodePage;
         std::shared_ptr<RedirectedOutputEncoding> m_outputEncoding;
         std::istream& m_in;
         std::optional<AppInstaller::Settings::VisualStyle> m_style;

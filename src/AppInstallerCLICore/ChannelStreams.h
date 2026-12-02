@@ -33,6 +33,33 @@ namespace AppInstaller::CLI::Execution
     // machine readable channels stay UTF-8 for the consumers that parse them.
     bool ShouldTranscodeRedirectedOutput(DWORD standardOutputStreamType, UINT consumerCodePage);
 
+    // RAII class to restore the console output code page.
+    //
+    // Only the console host interprets the code page, and changing it affects every process that
+    // shares the console, so it is changed only while this process writes its text streams and
+    // restored when the object goes away. The code page that was active before the change is the
+    // one that a consumer of this process's redirected output decodes it with.
+    struct ConsoleOutputCPRestore
+    {
+        ConsoleOutputCPRestore(UINT cpToChangeTo);
+        ~ConsoleOutputCPRestore();
+
+        ConsoleOutputCPRestore(const ConsoleOutputCPRestore&) = delete;
+        ConsoleOutputCPRestore& operator=(const ConsoleOutputCPRestore&) = delete;
+
+        ConsoleOutputCPRestore(ConsoleOutputCPRestore&&) = delete;
+        ConsoleOutputCPRestore& operator=(ConsoleOutputCPRestore&&) = delete;
+
+        // The code page that was active before the console was changed. Consumers of redirected
+        // output decode it with this code page, because they chose it before this process ran.
+        UINT PreviousCodePage() const { return m_previousCP; }
+
+    private:
+        UINT m_previousCP = 0;
+        UINT m_targetCP = 0;
+        bool m_changedCodePage = false;
+    };
+
     // A stream buffer that converts the UTF-8 that the CLI writes into the given code page.
     //
     // A UTF-8 sequence that is split across writes is held until the rest of it arrives. While the
