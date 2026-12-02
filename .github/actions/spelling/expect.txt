@@ -120,6 +120,7 @@ CPIL
 createmanifestmetadata
 createview
 crt
+CSTR
 cswinrt
 ctc
 CTL
@@ -147,6 +148,7 @@ DFX
 DHAVE
 dic
 digicert
+DIGITSASNUMBERS
 diskfull
 DISPLAYCATALOG
 DMC
@@ -198,6 +200,7 @@ FOF
 FOLDERID
 FONTCHANGE
 FONTHASH
+fontlayout
 FORPARSING
 foundfr
 fsanitize
@@ -304,6 +307,7 @@ kool
 ktf
 LASTEXITCODE
 LCID
+LCMAP
 learnxinyminutes
 LEBOM
 lhs
@@ -597,6 +601,7 @@ STARTUPINFOEX
 STDMETHODCALLTYPE
 storeapps
 storeorigin
+STRINGSORT
 STRRET
 stylecop
 subauthority
@@ -621,6 +626,7 @@ tcs
 tellp
 temppath
 testexampleinstaller
+TESTFONT
 thiscouldbeapc
 THREADENTRY
 threehundred
