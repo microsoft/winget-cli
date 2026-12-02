@@ -8,7 +8,6 @@ pr:
     include:
     - master
     - 'feature/*'
-    - 'release-*'
   paths:
     include:
     - azure-pipelines.yml
