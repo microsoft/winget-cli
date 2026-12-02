@@ -1139,10 +1139,10 @@ TEST_CASE("PortableInstallFlow_ReportedNestedArchiveInstallations", "[InstallFlo
         const bool forwardSlashes = GENERATE(false, true);
         const bool dottedFirst = GENERATE(false, true);
         CAPTURE(forwardSlashes, dottedFirst);
-        relativePayload = L"bun-windows-aarch64\\bun.exe";
-        const std::string plainPath = forwardSlashes ? "bun-windows-aarch64/bun.exe" : "bun-windows-aarch64\\bun.exe";
-        const std::string dottedPath = forwardSlashes ? "./bun-windows-aarch64/bun.exe" : ".\\bun-windows-aarch64\\bun.exe";
-        manifestInstaller.NestedInstallerFiles = { { plainPath, "bun" }, { dottedPath, "bunx" } };
+        relativePayload = L"tools\\runner.exe";
+        const std::string plainPath = forwardSlashes ? "tools/runner.exe" : "tools\\runner.exe";
+        const std::string dottedPath = forwardSlashes ? "./tools/runner.exe" : ".\\tools\\runner.exe";
+        manifestInstaller.NestedInstallerFiles = { { plainPath, "runner" }, { dottedPath, "execute" } };
         if (dottedFirst)
         {
             std::swap(manifestInstaller.NestedInstallerFiles[0], manifestInstaller.NestedInstallerFiles[1]);
@@ -1151,8 +1151,8 @@ TEST_CASE("PortableInstallFlow_ReportedNestedArchiveInstallations", "[InstallFlo
 
     SECTION("Nested case-only alias with binaries dependent on PATH")
     {
-        relativePayload = L"FluentCleaner-win-x64\\FCleaner.exe";
-        manifestInstaller.NestedInstallerFiles = { { "FluentCleaner-win-x64\\FCleaner.exe", "fcleaner" } };
+        relativePayload = L"tools\\Cleaner.exe";
+        manifestInstaller.NestedInstallerFiles = { { "tools\\Cleaner.exe", "cleaner" } };
         manifestInstaller.ArchiveBinariesDependOnPath = true;
     }
 
