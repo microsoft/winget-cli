@@ -309,8 +309,8 @@ namespace AppInstaller::CLI
             return { type, "open-logs"_liv, "logs"_liv };
         case Execution::Args::Type::OutputLocale:
             return { type, "output-locale"_liv, ArgTypeCategory::None };
-        case Execution::Args::Type::OutputPipedEncoding:
-            return { type, "piped-encoding"_liv, ArgTypeCategory::None };
+        case Execution::Args::Type::OutputEncoding:
+            return { type, "output-encoding"_liv, ArgTypeCategory::None };
         case Execution::Args::Type::Force:
             return { type, "force"_liv, ArgTypeCategory::CopyFlagToSubContext };
         case Execution::Args::Type::OutputFile:
@@ -484,8 +484,8 @@ namespace AppInstaller::CLI
             return Argument{ type, Resource::String::OpenLogsArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
         case Args::Type::OutputLocale:
             return Argument{ type, Resource::String::OutputLocaleArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help };
-        case Args::Type::OutputPipedEncoding:
-            return Argument{ type, Resource::String::PipedEncodingArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help };
+        case Args::Type::OutputEncoding:
+            return Argument{ type, Resource::String::OutputEncodingArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help };
         case Args::Type::UninstallPrevious:
             return Argument{ type, Resource::String::UninstallPreviousArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
         case Args::Type::Force:
@@ -533,7 +533,7 @@ namespace AppInstaller::CLI
         args.push_back(ForType(Args::Type::Wait));
         args.push_back(ForType(Args::Type::OpenLogs));
         args.push_back(ForType(Args::Type::OutputLocale));
-        args.push_back(ForType(Args::Type::OutputPipedEncoding));
+        args.push_back(ForType(Args::Type::OutputEncoding));
         args.push_back(ForType(Args::Type::NoVT));
         args.push_back(ForType(Args::Type::RainbowStyle));
         args.push_back(ForType(Args::Type::RetroStyle));

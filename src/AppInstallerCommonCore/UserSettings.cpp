@@ -235,18 +235,18 @@ namespace AppInstaller::Settings
         return std::nullopt;
     }
 
-    std::optional<PipedEncoding> TryParsePipedEncoding(std::string_view value)
+    std::optional<OutputEncoding> TryParseOutputEncoding(std::string_view value)
     {
-        static constexpr std::string_view s_pipedEncoding_console = "console";
-        static constexpr std::string_view s_pipedEncoding_utf8 = "utf8";
+        static constexpr std::string_view s_outputEncoding_console = "console";
+        static constexpr std::string_view s_outputEncoding_utf8 = "utf8";
 
-        if (Utility::CaseInsensitiveEquals(value, s_pipedEncoding_console))
+        if (Utility::CaseInsensitiveEquals(value, s_outputEncoding_console))
         {
-            return PipedEncoding::Console;
+            return OutputEncoding::Console;
         }
-        else if (Utility::CaseInsensitiveEquals(value, s_pipedEncoding_utf8))
+        else if (Utility::CaseInsensitiveEquals(value, s_outputEncoding_utf8))
         {
-            return PipedEncoding::Utf8;
+            return OutputEncoding::Utf8;
         }
 
         return {};
@@ -591,9 +591,9 @@ namespace AppInstaller::Settings
             return {};
         }
 
-        WINGET_VALIDATE_SIGNATURE(OutputPipedEncoding)
+        WINGET_VALIDATE_SIGNATURE(OutputEncoding)
         {
-            return TryParsePipedEncoding(value);
+            return TryParseOutputEncoding(value);
         }
     }
 

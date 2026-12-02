@@ -796,12 +796,12 @@ namespace AppInstaller::CLI
             }
         }
 
-        if (execArgs.Contains(Execution::Args::Type::OutputPipedEncoding))
+        if (execArgs.Contains(Execution::Args::Type::OutputEncoding))
         {
-            if (!Settings::TryParsePipedEncoding(execArgs.GetArg(Execution::Args::Type::OutputPipedEncoding)))
+            if (!Settings::TryParseOutputEncoding(execArgs.GetArg(Execution::Args::Type::OutputEncoding)))
             {
                 throw CommandException(Resource::String::InvalidArgumentValueError(
-                    Argument::ForType(Execution::Args::Type::OutputPipedEncoding).Name(),
+                    Argument::ForType(Execution::Args::Type::OutputEncoding).Name(),
                     "console, utf8"_liv));
             }
         }

@@ -257,9 +257,9 @@ namespace AppInstaller::CLI
         // that the console renders itself is decoded with the code page that is in effect, which is
         // UTF-8 after the switch. Machine readable channels bypass the conversion, and the user can
         // opt out of the conversion entirely.
-        auto getHumanReadableCodePage = [&utf8CP](Settings::PipedEncoding pipedEncoding) -> UINT
+        auto getHumanReadableCodePage = [&utf8CP](Settings::OutputEncoding encoding) -> UINT
         {
-            if (pipedEncoding == Settings::PipedEncoding::Utf8)
+            if (encoding == Settings::OutputEncoding::Utf8)
             {
                 return CP_UTF8;
             }
@@ -268,7 +268,7 @@ namespace AppInstaller::CLI
         };
 
         auto redirectedOutputEncoding = std::make_shared<Execution::RedirectedOutputEncoding>(
-            std::cout, utf8CP.StandardOutputStreamType(), getHumanReadableCodePage(Settings::User().Get<Settings::Setting::OutputPipedEncoding>()));
+            std::cout, utf8CP.StandardOutputStreamType(), getHumanReadableCodePage(Settings::User().Get<Settings::Setting::OutputEncoding>()));
         context.Reporter.SetOutputEncoding(redirectedOutputEncoding);
 
         Logging::Telemetry().SetCaller("winget-cli");
@@ -324,12 +324,12 @@ namespace AppInstaller::CLI
             // The argument overrides the setting for this invocation, so that a script can pick the
             // encoding without changing the settings file. It is applied before validation, so that
             // the localized text that reports an invalid argument uses the requested encoding too.
-            if (context.Args.Contains(Execution::Args::Type::OutputPipedEncoding))
+            if (context.Args.Contains(Execution::Args::Type::OutputEncoding))
             {
-                const auto pipedEncoding = Settings::TryParsePipedEncoding(context.Args.GetArg(Execution::Args::Type::OutputPipedEncoding));
-                if (pipedEncoding)
+                const auto encoding = Settings::TryParseOutputEncoding(context.Args.GetArg(Execution::Args::Type::OutputEncoding));
+                if (encoding)
                 {
-                    redirectedOutputEncoding->SetConsumerCodePage(getHumanReadableCodePage(pipedEncoding.value()));
+                    redirectedOutputEncoding->SetConsumerCodePage(getHumanReadableCodePage(encoding.value()));
                 }
             }
 

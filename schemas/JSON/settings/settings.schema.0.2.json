@@ -401,8 +401,8 @@
             "zh-TW"
           ]
         },
-        "pipedEncoding": {
-          "description": "Encoding of human-readable output that is redirected to a pipe",
+        "encoding": {
+          "description": "Encoding of human-readable output",
           "type": "string",
           "enum": [
             "console",

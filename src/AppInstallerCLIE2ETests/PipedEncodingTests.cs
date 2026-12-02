@@ -88,7 +88,7 @@ namespace AppInstallerCLIE2ETests
         [Test]
         public void PipedEncodingArgumentWritesUtf8()
         {
-            var result = TestCommon.RunAICLICommand("show", $"{TestPackageId} --piped-encoding utf8", standardOutputEncoding: Encoding.UTF8);
+            var result = TestCommon.RunAICLICommand("show", $"{TestPackageId} --output-encoding utf8", standardOutputEncoding: Encoding.UTF8);
 
             Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
             Assert.That(result.StdOut, Does.Contain(TestPackageId));
@@ -100,7 +100,7 @@ namespace AppInstallerCLIE2ETests
         [Test]
         public void PipedEncodingArgumentRejectsUnknownValue()
         {
-            var result = TestCommon.RunAICLICommand("show", $"{TestPackageId} --piped-encoding utf-16");
+            var result = TestCommon.RunAICLICommand("show", $"{TestPackageId} --output-encoding utf-16");
 
             Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.ERROR_INVALID_CL_ARGUMENTS));
         }
