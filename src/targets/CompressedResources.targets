@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
+    <_CompressedResourceTargets>$(MSBuildThisFileFullPath)</_CompressedResourceTargets>
     <_CompressedResourceGenerator>$(MSBuildThisFileDirectory)Generate-CompressedResources.ps1</_CompressedResourceGenerator>
     <_CompressedResourceHelper>$(MSBuildThisFileDirectory)CompressedResources.cs</_CompressedResourceHelper>
     <_CompressedResourceTestArgument Condition="'$(CompressedResourceTestOriginals)' == 'true'">-TestOriginalResources</_CompressedResourceTestArgument>
@@ -10,7 +11,7 @@
       <CompressionOutputDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntDir)', 'CompressedResources', '$(MSBuildProjectName)', '%(Filename)'))</CompressionOutputDirectory>
       <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(_CompressedResourceGenerator)&quot; -ResourceScript &quot;%(FullPath)&quot; -OutputDirectory &quot;%(CompressionOutputDirectory).&quot; -Preprocess &quot;%(CompressionPreprocess)&quot; $(_CompressedResourceTestArgument) -TouchOutputs</Command>
       <Message>Compressing embedded resources in %(Filename)%(Extension)</Message>
-      <AdditionalInputs>@(CompressedResourceInput);$(_CompressedResourceGenerator);$(_CompressedResourceHelper);$(MSBuildAllProjects);%(AdditionalInputs)</AdditionalInputs>
+      <AdditionalInputs>@(CompressedResourceInput);$(_CompressedResourceGenerator);$(_CompressedResourceHelper);$(_CompressedResourceTargets);%(AdditionalInputs)</AdditionalInputs>
       <Outputs>%(CompressionOutputDirectory)%(Filename)%(Extension);%(CompressionOutputDirectory)resources.json;%(CompressionOutputDirectory)outputs.list;%(CompressionOutputDirectory)resources.stamp</Outputs>
       <LinkObjects>false</LinkObjects>
     </_ResourceToCompress>
