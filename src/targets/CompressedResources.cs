@@ -13,6 +13,7 @@ namespace WinGet.Build
     {
         // Windows Compression API MSZIP buffer mode; matches GetResourceAsDecompressedBytes.
         private const uint Algorithm = 2;
+        private const int ErrorInsufficientBuffer = 122;
 
         [DllImport("cabinet.dll", SetLastError = true)]
         private static extern bool CreateCompressor(uint algorithm, IntPtr allocationRoutines, out IntPtr compressor);
@@ -51,7 +52,7 @@ namespace WinGet.Build
                 UIntPtr size;
                 bool succeeded = Compress(compressor, input, (UIntPtr)input.Length, null, UIntPtr.Zero, out size);
                 int error = Marshal.GetLastWin32Error();
-                if (succeeded || error != 122)
+                if (succeeded || error != ErrorInsufficientBuffer)
                 {
                     throw new Win32Exception(error, "Could not determine compressed resource size.");
                 }
@@ -90,7 +91,7 @@ namespace WinGet.Build
                 UIntPtr size;
                 bool succeeded = Decompress(decompressor, input, (UIntPtr)input.Length, null, UIntPtr.Zero, out size);
                 int error = Marshal.GetLastWin32Error();
-                if (succeeded || error != 122)
+                if (succeeded || error != ErrorInsufficientBuffer)
                 {
                     throw new Win32Exception(error, "Could not determine decompressed resource size.");
                 }
