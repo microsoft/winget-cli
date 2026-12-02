@@ -6,6 +6,7 @@
 #include <AppInstallerStrings.h>
 #include <Commands/ListCommand.h>
 #include <Commands/RootCommand.h>
+#include <Commands/UpgradeCommand.h>
 #include <winget/Locale.h>
 #include <winget/UserSettings.h>
 
@@ -670,10 +671,104 @@ TEST_CASE("ParseArguments_PositionalWithTooManyValues", "[command]")
     REQUIRE_COMMAND_EXCEPTION(command.ParseArguments(inv, args), CLI::Resource::String::ExtraPositionalError(Utility::LocIndView{ values.back() }));
 }
 
-TEST_CASE("EnsureListSortFieldCountMatchesLimit", "[command]")
+TEST_CASE("UpgradeCommand_IgnoreUnknownArguments", "[command][ignore-unknown]")
 {
-    ListCommand listCommand({});
-    const auto& args = listCommand.GetArguments();
+    std::vector<std::string> arguments{ "--ignore-unknown" };
+    bool valid = true;
+
+    SECTION("Discovery")
+    {
+    }
+    SECTION("Source-filtered discovery")
+    {
+        arguments.insert(arguments.end(), { "--source", "winget" });
+    }
+    SECTION("Bulk upgrade")
+    {
+        arguments.emplace_back("--all");
+    }
+    SECTION("Explicit package")
+    {
+        arguments.insert(arguments.end(), { "--id", "Test.Package" });
+        valid = false;
+    }
+    SECTION("Multiple explicit packages")
+    {
+        arguments.insert(arguments.end(), { "First.Package", "Second.Package" });
+        valid = false;
+    }
+    SECTION("Manifest upgrade")
+    {
+        arguments.insert(arguments.end(), { "--manifest", "test.yaml" });
+        valid = false;
+    }
+    SECTION("Conflicting inclusion")
+    {
+        arguments.emplace_back("--include-unknown");
+        valid = false;
+    }
+
+    UpgradeCommand command({});
+    Args args;
+    Invocation invocation{ std::move(arguments) };
+    command.ParseArguments(invocation, args);
+
+    if (valid)
+    {
+        REQUIRE_NOTHROW(command.ValidateArguments(args));
+    }
+    else
+    {
+        REQUIRE_THROWS_AS(command.ValidateArguments(args), CommandException);
+    }
+}
+
+TEST_CASE("ListCommand_IgnoreUnknownArguments", "[command][ignore-unknown]")
+{
+    std::vector<std::string> arguments{ "--upgrade-available", "--ignore-unknown" };
+    bool valid = true;
+
+    SECTION("Upgrade listing")
+    {
+    }
+    SECTION("Filtered upgrade listing")
+    {
+        arguments.insert(arguments.end(), { "--id", "Test.Package" });
+    }
+    SECTION("Ordinary listing")
+    {
+        arguments.erase(arguments.begin());
+        valid = false;
+    }
+    SECTION("Conflicting inclusion")
+    {
+        arguments.emplace_back("--include-unknown");
+        valid = false;
+    }
+
+    ListCommand command({});
+    Args args;
+    Invocation invocation{ std::move(arguments) };
+    command.ParseArguments(invocation, args);
+
+    if (valid)
+    {
+        REQUIRE_NOTHROW(command.ValidateArguments(args));
+    }
+    else
+    {
+        REQUIRE_THROWS_AS(command.ValidateArguments(args), CommandException);
+    }
+}
+
+TEST_CASE("EnsurePackageSortFieldCountMatchesLimit", "[command][listsort]")
+{
+    auto commandName = GENERATE("list"s, "search"s, "upgrade"s);
+    RootCommand root;
+    Invocation commandInvocation{ std::vector<std::string>{ commandName } };
+    auto command = root.FindSubCommand(commandInvocation);
+    REQUIRE(command);
+    const auto& args = command->GetArguments();
 
     size_t sortLimit = 0;
     for (const auto& arg : args)
@@ -688,6 +783,42 @@ TEST_CASE("EnsureListSortFieldCountMatchesLimit", "[command]")
     // The product's configured limit must match Max: adding a new field
     // without bumping Max (or changing limit) will fail this check.
     REQUIRE((1u << sortLimit) == static_cast<uint32_t>(Settings::SortField::Max));
+}
+
+TEST_CASE("ParseArguments_PackageTableSorting", "[command][listsort]")
+{
+    auto commandName = GENERATE("list"s, "search"s, "upgrade"s);
+    CAPTURE(commandName);
+    RootCommand root;
+    Invocation commandInvocation{ std::vector<std::string>{ commandName } };
+    auto command = root.FindSubCommand(commandInvocation);
+    REQUIRE(command);
+    Args args;
+
+    SECTION("Sort fields and direction aliases")
+    {
+        auto direction = GENERATE("--ascending"s, "--asc"s, "--descending"s, "--desc"s);
+        CAPTURE(direction);
+        Invocation invocation{ std::vector<std::string>{ "package", "--sort", "relevance", "--sort", "name", direction } };
+        REQUIRE_NOTHROW(command->ParseArguments(invocation, args));
+        REQUIRE_NOTHROW(command->ValidateArguments(args));
+        RequireValuesParsedToArg({ "relevance", "name" }, Args::Type::Sort, args);
+        REQUIRE(args.Contains(direction == "--ascending" || direction == "--asc" ? Args::Type::SortAscending : Args::Type::SortDescending));
+    }
+    SECTION("Invalid sort field")
+    {
+        Invocation invocation{ std::vector<std::string>{ "package", "--sort", "invalid" } };
+        REQUIRE_NOTHROW(command->ParseArguments(invocation, args));
+        REQUIRE_COMMAND_EXCEPTION(command->ValidateArguments(args),
+            CLI::Resource::String::InvalidArgumentValueError(Argument::ForType(Args::Type::Sort).Name(), "name, id, version, source, available, relevance"_liv));
+    }
+    SECTION("Conflicting directions")
+    {
+        Invocation invocation{ std::vector<std::string>{ "package", "--ascending", "--descending" } };
+        REQUIRE_NOTHROW(command->ParseArguments(invocation, args));
+        REQUIRE_COMMAND_EXCEPTION(command->ValidateArguments(args),
+            CLI::Resource::String::MultipleExclusiveArgumentsProvided("ascending|descending"_lis));
+    }
 }
 
 TEST_CASE("ParseArguments_OutputLocaleSeparatedValue", "[command][output-locale]")
