@@ -241,18 +241,6 @@ namespace AppInstaller::CLI
             command->ParseArguments(invocation, context.Args);
             context.UpdateForArgs();
             context.SetExecutingCommand(command.get());
-            // The argument overrides the setting for this invocation, so that a script can pick the
-            // encoding without changing the settings file. It is applied before validation, so that
-            // the localized text that reports an invalid argument uses the requested encoding too.
-            if (context.Args.Contains(Execution::Args::Type::OutputEncoding))
-            {
-                const auto encoding = Settings::TryParseOutputEncoding(context.Args.GetArg(Execution::Args::Type::OutputEncoding));
-                if (encoding)
-                {
-                    context.Reporter.UpdateOutputEncoding(encoding.value());
-                }
-            }
-
             command->ValidateArguments(context.Args);
         }
         // Exceptions specific to parsing the arguments of a command
