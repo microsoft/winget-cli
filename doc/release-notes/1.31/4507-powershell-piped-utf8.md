@@ -21,7 +21,11 @@ Ukrainian `і`/`ґ` characters are written as `?`. For lossless output in PowerS
 code page and PowerShell's cached decoder. Use a UTF-8-capable terminal such as
 [Windows Terminal](https://github.com/microsoft/terminal). For tools that already expect UTF-8,
 set the new [`output.encoding`](https://github.com/microsoft/winget-cli/blob/master/doc/Settings.md#encoding)
-setting to `utf8`.
+setting to `utf8`, or pass `--output-encoding utf8` to a single command.
+
+Profiles that already apply the mitigation in `$PROFILE` keep working: they set the console code
+page to UTF-8 before WinGet starts, so WinGet sees a UTF-8 code page and writes UTF-8 without
+converting anything.
 
 This works around the console host decoding behavior. The underlying PowerShell issues are
 https://github.com/PowerShell/PowerShell/issues/28496 and
