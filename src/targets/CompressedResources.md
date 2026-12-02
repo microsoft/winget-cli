@@ -52,9 +52,6 @@ through parsing. Missing/corrupt resources and invalid JSON propagate errors.
 
 Changing the compression format requires coordinated generator/runtime changes
 and interoperability tests. There is no decompression cache or disk extraction.
-Do not compress OS-consumed resources such as activation manifests or version
-metadata: their readers cannot call WinGet's decoding helper. External PRI files
-and managed `.resources` require separate integration and are unchanged.
 
 ## Validation and troubleshooting
 
@@ -68,6 +65,10 @@ To also verify the identifiers in compiled `.res` tables, pass
 `-ResourceCompiler` with the Windows SDK `rc.exe` path. This compiles isolated
 temporary fixtures, not product projects, and catches RC quoting/casing changes
 that generated-text checks alone cannot detect.
+
+Pass `-MSBuild` with the Visual Studio `MSBuild.exe` path to also test the
+automatic RC tracking reset. These tests invoke only empty targets in an
+isolated temporary project; they do not build product projects.
 
 After building `AppInstallerCLITests`, run:
 
@@ -94,8 +95,7 @@ compressed resource types, not the test-only originals:
 | `PackageCollection_Read_SchemaValidationFail`, `PackageCollection_Read_SchemaValidationFail_Id`, and `PackageCollection_Read_BadTimeStamp` | Checks schema-validation failures and diagnostics using package-import schema 1.0. |
 
 Together these exercise actual validation with all 63 embedded schemas; the
-resource parity tests separately check decoding and JSON equivalence. Run a
-freshly rebuilt test executable: an older binary does not verify this pipeline.
+resource parity tests separately check decoding and JSON equivalence.
 
 Each generated collection contains `resources.json` with source paths and
 original/preprocessed/compressed sizes. Inspect it when diagnosing missing
@@ -111,9 +111,11 @@ afterward, including on failure. Native toolset directories are not needed for
 the helper's framework assembly references; missing native directories must not
 prevent its compilation. C# compilation errors still fail generation.
 
-After switching from the original resource scripts to generated scripts, or
-upgrading the compiler toolset, stale `rc.*.tlog` entries can prevent Visual
-Studio from skipping an otherwise up-to-date project. Set MSBuild project build
-output verbosity to Detailed and check the reported reason. If it names a
-missing header from an old toolset under an obsolete resource-script input,
-Clean/Rebuild the affected projects once to refresh native tracking.
+When switching from original resource scripts to generated scripts, the build
+automatically resets the project's `rc.*.tlog` files if they still contain an
+original script as a tracked root. This runs before native build initialization,
+skips design-time builds, and leaves current tracking and non-RC logs untouched.
+RC recreates the logs on the next resource compilation; this can also cause a
+relink, but does not require a full C++ rebuild. An original script listed only
+as a dependency does not trigger a reset. Switching branches can trigger the
+same reset again if obsolete roots return; no migration marker is needed.

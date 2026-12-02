@@ -2,7 +2,8 @@
 # Licensed under the MIT License.
 [CmdletBinding()]
 param(
-    [string] $ResourceCompiler
+    [string] $ResourceCompiler,
+    [string] $MSBuild
 )
 
 Set-StrictMode -Version Latest
@@ -77,6 +78,66 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('WinGet resource tests ' + [Guid]:
 [void][IO.Directory]::CreateDirectory($root)
 $utf8 = New-Object Text.UTF8Encoding($false, $true)
 try {
+    if ($MSBuild) {
+        $trackingDirectory = Join-Path $root 'tracking'
+        [void][IO.Directory]::CreateDirectory($trackingDirectory)
+        $trackingProject = Join-Path $root 'tracking.proj'
+        $targets = [Security.SecurityElement]::Escape((Join-Path $PSScriptRoot 'CompressedResources.targets'))
+        $project = @'
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <IntDir>obj\</IntDir>
+    <TLogLocation>$(MSBuildProjectDirectory)\tracking\</TLogLocation>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DisableCompression)' != 'true'">
+    <CustomBuild Include="original resources.rc">
+      <CompressionPreprocess>Json</CompressionPreprocess>
+    </CustomBuild>
+  </ItemGroup>
+  <Import Project="{0}" />
+  <Target Name="CustomBuild" />
+  <Target Name="PrepareForBuild" />
+  <Target Name="ResourceCompile" />
+</Project>
+'@
+        [IO.File]::WriteAllText($trackingProject, $project.Replace('{0}', $targets), $utf8)
+        $originalRoot = '^' + (Join-Path $root 'original resources.rc').ToUpperInvariant()
+        $generatedRoot = '^' + (Join-Path $root 'obj\CompressedResources\tracking\original resources\original resources.rc').ToUpperInvariant()
+        $logNames = @('rc.read.1.tlog', 'rc.write.1.tlog', 'rc.command.1.tlog')
+        $unrelatedLog = Join-Path $trackingDirectory 'CL.read.1.tlog'
+        [IO.File]::WriteAllText($unrelatedLog, $originalRoot, [Text.Encoding]::Unicode)
+        foreach ($scenario in @('Clean', 'Current', 'Obsolete', 'AfterReset', 'DirectCompile', 'DesignTime', 'Disabled')) {
+            $obsolete = $scenario -in @('Obsolete', 'DirectCompile', 'DesignTime', 'Disabled')
+            $expectedLogs = @{}
+            foreach ($name in $logNames) {
+                if ($scenario -eq 'Clean') { continue }
+                $lines = @($generatedRoot, $originalRoot.Substring(1), 'C:\missing toolset\sal.h')
+                if ($obsolete -and $name -eq 'rc.read.1.tlog') { $lines += $originalRoot }
+                $path = Join-Path $trackingDirectory $name
+                [IO.File]::WriteAllLines($path, $lines, [Text.Encoding]::Unicode)
+                $expectedLogs[$name] = [IO.File]::ReadAllBytes($path)
+            }
+            $properties = @()
+            if ($scenario -eq 'DesignTime') { $properties += '/p:DesignTimeBuild=true' }
+            if ($scenario -eq 'Disabled') { $properties += '/p:DisableCompression=true' }
+            $target = if ($scenario -eq 'DirectCompile') { 'ResourceCompile' } else { 'PrepareForBuild' }
+            & $MSBuild $trackingProject /nologo /verbosity:minimal "/target:$target" @properties
+            Assert-True ($LASTEXITCODE -eq 0) "Tracking fixture failed: $scenario"
+            foreach ($name in $logNames) {
+                $path = Join-Path $trackingDirectory $name
+                if ($scenario -in @('Clean', 'Obsolete', 'DirectCompile')) {
+                    Assert-True (-not (Test-Path -LiteralPath $path)) "Unexpected RC tracking remains: $scenario/$name"
+                }
+                else {
+                    Assert-True (Test-Path -LiteralPath $path) "Current RC tracking was deleted: $scenario/$name"
+                    Assert-BytesEqual $expectedLogs[$name] ([IO.File]::ReadAllBytes($path))
+                }
+            }
+            Assert-True ([IO.File]::ReadAllText($unrelatedLog) -ceq $originalRoot) 'Unrelated compiler tracking changed.'
+        }
+        Write-Host 'RC tracking reset tests passed.'
+    }
+
     $script = Join-Path $root 'input resources.rc'
     $source = Join-Path $root 'input schema.json'
     $output = Join-Path $root 'generated resources'

@@ -212,8 +212,13 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Microsoft.Management.Deploy
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "targets", "targets", "{A0B4F808-B190-41C4-97CB-C8EA1932F84F}"
 	ProjectSection(SolutionItems) = preProject
+		targets\CompressedResources.cs = targets\CompressedResources.cs
+		targets\CompressedResources.md = targets\CompressedResources.md
+		targets\CompressedResources.targets = targets\CompressedResources.targets
 		targets\EmbeddedCsWinRT.targets = targets\EmbeddedCsWinRT.targets
+		targets\Generate-CompressedResources.ps1 = targets\Generate-CompressedResources.ps1
 		targets\ReferenceEmbeddedCsWinRTProject.targets = targets\ReferenceEmbeddedCsWinRTProject.targets
+		targets\Test-CompressedResources.ps1 = targets\Test-CompressedResources.ps1
 	EndProjectSection
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "PureLib", "PureLib\PureLib.vcxitems", "{A33223D2-550B-4D99-A53D-488B1F68683E}"
