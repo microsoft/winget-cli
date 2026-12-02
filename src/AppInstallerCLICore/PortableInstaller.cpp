@@ -268,7 +268,7 @@ namespace AppInstaller::CLI::Portable
         }
 
         std::filesystem::path existingIndexPath = InstallLocation / GetPortableIndexFileName();
-        if (std::filesystem::exists(existingIndexPath))
+        if (!InstallLocation.empty() && std::filesystem::exists(existingIndexPath))
         {
             bool deleteIndex = false;
             {

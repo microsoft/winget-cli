@@ -13,6 +13,7 @@
 #include <Commands/UninstallCommand.h>
 #include <winget/AdminSettings.h>
 #include <winget/PathVariable.h>
+#include <winget/PortableIndex.h>
 #include <winget/Settings.h>
 #include <winget/ManifestYamlParser.h>
 #include <Workflows/ArchiveFlow.h>
@@ -831,6 +832,80 @@ TEST_CASE("PortableInstallFlow_EmptyRegistrationRecovery", "[InstallFlow][workfl
     REQUIRE(otherProduct[std::wstring{ L"Protected" }]->GetValue<AppInstaller::Registry::Value::Type::String>() == "Other product");
 }
 
+TEST_CASE("PortableInstallFlow_EmptyRegistrationPreservesWorkingDirectoryIndex", "[InstallFlow][workflow][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    TestHook::SetIsRunningWithNonDefaultFullToken_Override tokenOverride(false);
+    TestHook::SetCreateSymlinkResult_Override symlinkOverride(false);
+    const bool validIndex = GENERATE(false, true);
+    CAPTURE(validIndex);
+    const std::string productCode = "PortableRecoveryWorkingDirectory";
+    const std::wstring subKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PortableRecoveryWorkingDirectory";
+    const HKEY root = testEnvironment.GetARPRegistryRoot(ScopeEnum::User);
+    auto key = AppInstaller::Registry::Key::Create(root, subKey, REG_OPTION_VOLATILE);
+    REQUIRE(key);
+    TempDirectory workingDirectory("PortableRecoveryWorkingDirectory", true);
+    TempDirectory targetDirectory("PortableRecoveryIndexTarget", false);
+    TempDirectory linksDirectory("PortableRecoveryIndexLinks", true);
+    const auto sentinel = workingDirectory.GetPath() / ConvertToUTF16(productCode + ".db");
+    if (validIndex)
+    {
+        auto index = AppInstaller::Repository::Microsoft::PortableIndex::CreateNew(sentinel.u8string());
+        REQUIRE(index.IsEmpty());
+    }
+    else
+    {
+        std::ofstream out(sentinel); out << "unrelated file, not a portable index";
+    }
+    const auto sentinelHash = SHA256::ComputeHashFromFile(sentinel);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto restoreLinks = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, linksDirectory.GetPath());
+    TempFile sourceFile("PortableRecoveryIndexSource.exe");
+    { std::ofstream out(sourceFile.GetPath()); out << "portable payload"; }
+    const auto payloadHash = SHA256::ComputeHashFromFile(sourceFile.GetPath());
+    const auto originalWorkingDirectory = std::filesystem::current_path();
+    auto restoreWorkingDirectory = wil::scope_exit([&]()
+    {
+        std::filesystem::current_path(originalWorkingDirectory);
+    });
+    std::filesystem::current_path(workingDirectory.GetPath());
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    AppInstaller::Manifest::Manifest manifest;
+    manifest.Id = productCode;
+    ManifestInstaller installer;
+    installer.BaseInstallerType = InstallerTypeEnum::Portable;
+    installer.Commands = { "portable-retry" };
+    context.Add<Data::Manifest>(manifest);
+    context.Add<Data::Installer>(installer);
+    context.Add<Data::InstallerPath>(sourceFile.GetPath());
+    AppInstaller::CLI::Portable::PortableInstaller portableInstaller{ ScopeEnum::User, Architecture::X64, productCode };
+    REQUIRE(portableInstaller.InstallLocation.empty());
+    portableInstaller.TargetInstallLocation = targetDirectory.GetPath();
+    context.Add<Data::PortableInstaller>(std::move(portableInstaller));
+    VerifyPackageAndSourceMatch(context);
+    REQUIRE_FALSE(context.IsTerminated());
+    PortableInstallImpl(context);
+    INFO(output.str());
+    REQUIRE_FALSE(context.IsTerminated());
+    REQUIRE(context.Get<Data::OperationReturnCode>() == ERROR_SUCCESS);
+    const auto target = targetDirectory.GetPath() / L"portable-retry.exe";
+    REQUIRE(SHA256::AreEqual(payloadHash, SHA256::ComputeHashFromFile(target)));
+    REQUIRE(SHA256::AreEqual(sentinelHash, SHA256::ComputeHashFromFile(sentinel)));
+    AppInstaller::CLI::Portable::PortableInstaller uninstaller{ ScopeEnum::User, Architecture::X64, productCode };
+    REQUIRE(uninstaller.VerifyExpectedState());
+    uninstaller.Uninstall();
+    REQUIRE_FALSE(std::filesystem::exists(target));
+    REQUIRE_FALSE(AppInstaller::Registry::Key::OpenIfExists(root, subKey));
+    REQUIRE(SHA256::AreEqual(sentinelHash, SHA256::ComputeHashFromFile(sentinel)));
+}
+
 TEST_CASE("PortableInstallFlow_RecoveryRacePreservesRegistration", "[InstallFlow][workflow][PortableAliasRegression]")
 {
     TestHook::SetPortableTestEnvironment_Override testEnvironment;
@@ -1038,6 +1113,103 @@ TEST_CASE("PortableInstallFlow_RollbackInstallation", "[InstallFlow][workflow][P
     uninstaller.Uninstall();
     REQUIRE_FALSE(std::filesystem::exists(expectedTarget));
     REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(links.GetPath() / L"command.exe"));
+}
+
+TEST_CASE("PortableInstallFlow_ReportedNestedArchiveInstallations", "[InstallFlow][workflow][PortableAliasRegression]")
+{
+    TestHook::SetPortableTestEnvironment_Override testEnvironment;
+    TestHook::SetIsRunningWithNonDefaultFullToken_Override tokenOverride(false);
+    TempDirectory target("ReportedArchiveTarget", false);
+    TempDirectory extracted("ReportedArchiveExtracted", true);
+    TempDirectory links("ReportedArchiveLinks", true);
+    const auto originalLinks = AppInstaller::Runtime::GetPathDetailsFor(AppInstaller::Runtime::PathName::PortableLinksUserLocation);
+    auto restoreLinks = wil::scope_exit([&]()
+    {
+        AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, originalLinks);
+    });
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::PortableLinksUserLocation, links.GetPath());
+    ManifestInstaller manifestInstaller;
+    manifestInstaller.Arch = Architecture::X64;
+    manifestInstaller.BaseInstallerType = InstallerTypeEnum::Zip;
+    manifestInstaller.NestedInstallerType = InstallerTypeEnum::Portable;
+    std::filesystem::path relativePayload;
+
+    SECTION("Two aliases for one nested executable")
+    {
+        const bool forwardSlashes = GENERATE(false, true);
+        const bool dottedFirst = GENERATE(false, true);
+        CAPTURE(forwardSlashes, dottedFirst);
+        relativePayload = L"bun-windows-aarch64\\bun.exe";
+        const std::string plainPath = forwardSlashes ? "bun-windows-aarch64/bun.exe" : "bun-windows-aarch64\\bun.exe";
+        const std::string dottedPath = forwardSlashes ? "./bun-windows-aarch64/bun.exe" : ".\\bun-windows-aarch64\\bun.exe";
+        manifestInstaller.NestedInstallerFiles = { { plainPath, "bun" }, { dottedPath, "bunx" } };
+        if (dottedFirst)
+        {
+            std::swap(manifestInstaller.NestedInstallerFiles[0], manifestInstaller.NestedInstallerFiles[1]);
+        }
+    }
+
+    SECTION("Nested case-only alias with binaries dependent on PATH")
+    {
+        relativePayload = L"FluentCleaner-win-x64\\FCleaner.exe";
+        manifestInstaller.NestedInstallerFiles = { { "FluentCleaner-win-x64\\FCleaner.exe", "fcleaner" } };
+        manifestInstaller.ArchiveBinariesDependOnPath = true;
+    }
+
+    const auto source = extracted.GetPath() / relativePayload;
+    std::filesystem::create_directories(source.parent_path());
+    { std::ofstream out(source); out << "reported archive payload"; }
+    const auto expectedHash = SHA256::ComputeHashFromFile(source);
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    AppInstaller::Manifest::Manifest manifest;
+    manifest.Id = "PortableReportedArchive";
+    context.Add<Data::Manifest>(manifest);
+    context.Add<Data::Installer>(manifestInstaller);
+    context.Add<Data::InstallerPath>(extracted.GetPath());
+    context.Args.AddArg(Execution::Args::Type::InstallScope, "user"sv);
+    context.Args.AddArg(Execution::Args::Type::InstallLocation, target.GetPath().u8string());
+    InitializePortableInstaller(context);
+    REQUIRE_FALSE(context.IsTerminated());
+    auto& portableInstaller = context.Get<Data::PortableInstaller>();
+    REQUIRE(portableInstaller.BinariesDependOnPath == manifestInstaller.ArchiveBinariesDependOnPath);
+    VerifyPackageAndSourceMatch(context);
+    REQUIRE_FALSE(context.IsTerminated());
+    PortableInstallImpl(context);
+    INFO(output.str());
+    REQUIRE_FALSE(context.IsTerminated());
+    REQUIRE(context.Get<Data::OperationReturnCode>() == ERROR_SUCCESS);
+    REQUIRE(portableInstaller.RecordToIndex);
+    const auto expectedTarget = target.GetPath() / relativePayload;
+    REQUIRE(SHA256::AreEqual(expectedHash, SHA256::ComputeHashFromFile(expectedTarget)));
+    REQUIRE(std::filesystem::exists(target.GetPath() / portableInstaller.GetPortableIndexFileName()));
+    REQUIRE(AppInstaller::Registry::Portable::PortableARPEntry(
+        ScopeEnum::User, Architecture::X64, portableInstaller.GetProductCode()).Exists());
+    for (const auto& nestedFile : manifestInstaller.NestedInstallerFiles)
+    {
+        const auto link = links.GetPath() / ConvertToUTF16(nestedFile.PortableCommandAlias + ".exe");
+        if (manifestInstaller.ArchiveBinariesDependOnPath)
+        {
+            REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(link));
+        }
+        else
+        {
+            REQUIRE(AppInstaller::Filesystem::VerifySymlink(link, expectedTarget));
+        }
+    }
+    AppInstaller::Registry::Environment::PathVariable pathVariable(ScopeEnum::User);
+    REQUIRE(pathVariable.Contains(expectedTarget.parent_path()) == manifestInstaller.ArchiveBinariesDependOnPath);
+    AppInstaller::CLI::Portable::PortableInstaller uninstaller{
+        ScopeEnum::User, Architecture::X64, portableInstaller.GetProductCode() };
+    REQUIRE(uninstaller.VerifyExpectedState());
+    uninstaller.Uninstall();
+    REQUIRE_FALSE(std::filesystem::exists(expectedTarget));
+    REQUIRE_FALSE(std::filesystem::exists(target.GetPath() / portableInstaller.GetPortableIndexFileName()));
+    REQUIRE_FALSE(AppInstaller::Registry::Portable::PortableARPEntry(
+        ScopeEnum::User, Architecture::X64, portableInstaller.GetProductCode()).Exists());
+    REQUIRE(std::filesystem::is_empty(links.GetPath()));
+    REQUIRE(pathVariable.Contains(expectedTarget.parent_path()) == manifestInstaller.ArchiveBinariesDependOnPath);
 }
 
 TEST_CASE("PortableInstallFlow_RejectsEscapingPathsAtPointOfUse", "[InstallFlow][workflow]")
