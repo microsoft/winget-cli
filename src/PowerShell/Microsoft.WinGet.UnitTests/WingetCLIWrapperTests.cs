@@ -30,7 +30,7 @@ namespace Microsoft.WinGet.UnitTests
         [InlineData("8wekyb3d8bbwe", PackageSignatureKind.Enterprise, false)]
         [InlineData("0000000000000", PackageSignatureKind.Store, false)]
         [InlineData(null, PackageSignatureKind.Store, false)]
-        public void IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind, bool expected)
+        internal void IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind, bool expected)
         {
             Assert.Equal(expected, WingetCLIWrapper.IsStoreSignedMicrosoftPackage(publisherId, signatureKind));
         }

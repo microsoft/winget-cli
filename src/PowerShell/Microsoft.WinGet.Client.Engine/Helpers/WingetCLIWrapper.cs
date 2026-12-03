@@ -49,7 +49,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         /// <summary>
         /// Gets the cached path to the installed WinGet executable.
         /// </summary>
-        public static string WinGetFullPath => LazyInitializer.EnsureInitialized(ref winGetFullPath, GetWinGetPath);
+        public static string WinGetFullPath => LazyInitializer.EnsureInitialized(ref winGetFullPath, GetWinGetPath) !;
 
         /// <summary>
         /// Gets the WinGet app execution alias path in the package family directory.
@@ -63,6 +63,17 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                     Constants.WingetPackageFamilyName,
                     Constants.WinGetExe);
             }
+        }
+
+        /// <summary>
+        /// Checks if a package is published by Microsoft and signed by the Store.
+        /// </summary>
+        /// <param name="publisherId">The PublisherId of the package.</param>
+        /// <param name="signatureKind">The SignatureKind of the package.</param>
+        /// <returns>True if the package is published by Microsoft and signed by the Store.</returns>
+        internal static bool IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind)
+        {
+            return publisherId == MicrosoftPublisherId && signatureKind == PackageSignatureKind.Store;
         }
 
         /// <summary>
@@ -100,17 +111,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             }
 
             throw new WinGetCLITimeoutException(builder.Command, builder.Parameters);
-        }
-
-        /// <summary>
-        /// Checks if a package is published by Microsoft and signed by the Store.
-        /// </summary>
-        /// <param name="publisherId">The PublisherId of the package.</param>
-        /// <param name="signatureKind">The SignatureKind of the package.</param>
-        /// <returns>True if the package is published by Microsoft and signed by the Store.</returns>
-        internal static bool IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind)
-        {
-            return publisherId == MicrosoftPublisherId && signatureKind == PackageSignatureKind.Store;
         }
 
         private static string GetWinGetPath()
