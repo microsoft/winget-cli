@@ -18,7 +18,10 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)resource.h" />
   </ItemGroup>
   <ItemGroup>
-    <ResourceCompile Include="$(MSBuildThisFileDirectory)ManifestSchema.rc" />
+    <CustomBuild Include="$(MSBuildThisFileDirectory)ManifestSchema.rc">
+      <CompressionPreprocess>Json</CompressionPreprocess>
+    </CustomBuild>
+    <CompressedResourceInput Include="$(MSBuildThisFileDirectory)..\..\schemas\JSON\manifests\**\*.json" />
   </ItemGroup>
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)..\..\schemas\JSON\manifests\latest\manifest.defaultLocale.latest.json" />

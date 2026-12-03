@@ -441,6 +441,12 @@
     <None Include="Run-TestsInPackage.ps1" />
   </ItemGroup>
   <ItemGroup>
+    <CustomBuild Include="CompressedResources.rc" />
+    <None Include="TestData\CompressedResourceInvalidJson.txt">
+      <Filter>TestData</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
     <CopyFileToFolders Include="TestData\TestRoot.cer">
       <Filter>TestData</Filter>
     </CopyFileToFolders>

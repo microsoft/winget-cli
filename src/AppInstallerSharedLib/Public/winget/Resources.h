@@ -4,6 +4,7 @@
 #include <winrt/Windows.ApplicationModel.Resources.h>
 
 #include <string>
+#include <cstdint>
 #include <optional>
 #include <vector>
 #include "AppInstallerStrings.h"
@@ -86,6 +87,10 @@ namespace AppInstaller
         // Resource data is valid as long as the binary is loaded.
         std::pair<const BYTE*, size_t> GetResourceAsBytes(int resourceName, int resourceType);
         std::pair<const BYTE*, size_t> GetResourceAsBytes(PCWSTR resourceName, PCWSTR resourceType);
+
+        // Decompress an MSZIP buffer-mode resource into owned storage.
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(int resourceName, int resourceType);
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(PCWSTR resourceName, PCWSTR resourceType);
 
         // A localized string
         struct LocString : public Utility::LocIndString

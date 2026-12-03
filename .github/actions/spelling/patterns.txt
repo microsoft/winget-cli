@@ -23,6 +23,9 @@ El proyecto .* diferentes
 # schema regex
 "pattern": .*$
 
+# Log viewer parsing and highlighting regular expressions
+\b(?:LOG_LINE_RE|KW_RE) = /[^*\r\n].*/[gi]*(?=;|$)
+
 # doc/.../manifest.md
 ^ShortDescription: Le nouveau.*$
 
