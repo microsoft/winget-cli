@@ -170,6 +170,8 @@ namespace AppInstallerCLIE2ETests
 
                 diagnostics.Write($"Tool response received: {GetText(result)}");
                 AssertInstalled(result);
+                // The SDK can drop progress when the response overtakes notification dispatch:
+                // https://github.com/modelcontextprotocol/csharp-sdk/issues/1991
                 diagnostics.Write("Installation assertions passed; waiting up to five seconds for progress.");
                 try
                 {
@@ -178,7 +180,7 @@ namespace AppInstallerCLIE2ETests
                 catch (TimeoutException)
                 {
                     diagnostics.Write("Timed out waiting for the progress callback.");
-                    Assert.Fail("Installation succeeded, but no progress notification was received within five seconds. See the MCP diagnostics attachment.");
+                    Assert.Fail("Installation succeeded, but no progress notification was received within five seconds. See the MCP diagnostics attachment and https://github.com/modelcontextprotocol/csharp-sdk/issues/1991.");
                 }
             }
             finally

@@ -11,7 +11,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
     using System.Diagnostics;
     using System.IO;
     using System.Linq;
-    using System.Threading;
     using Microsoft.WinGet.Client.Engine.Common;
     using Microsoft.WinGet.Client.Engine.Exceptions;
     using Microsoft.WinGet.Common.Command;
@@ -25,8 +24,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
     {
         private const int ErrorFileNotFound = 2;
         private const string MicrosoftPublisherId = "8wekyb3d8bbwe";
-
-        private static string? winGetFullPath;
 
         /// <summary>
         /// The file name to use in start info.
@@ -47,9 +44,9 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         }
 
         /// <summary>
-        /// Gets the cached path to the installed WinGet executable.
+        /// Gets the current path to the installed WinGet executable.
         /// </summary>
-        public static string WinGetFullPath => LazyInitializer.EnsureInitialized(ref winGetFullPath, GetWinGetPath) !;
+        public static string WinGetFullPath => GetWinGetPath();
 
         /// <summary>
         /// Gets the WinGet app execution alias path in the package family directory.
