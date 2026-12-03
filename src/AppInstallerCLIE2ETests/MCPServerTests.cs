@@ -170,6 +170,7 @@ namespace AppInstallerCLIE2ETests
 
                 diagnostics.Write($"Tool response received: {GetText(result)}");
                 AssertInstalled(result);
+
                 // The SDK can drop progress when the response overtakes notification dispatch:
                 // https://github.com/modelcontextprotocol/csharp-sdk/issues/1991
                 diagnostics.Write("Installation assertions passed; waiting up to five seconds for progress.");
