@@ -89,7 +89,7 @@ compressed resource types, not the test-only originals:
 
 | Existing tests | Schema-validation coverage |
 | --- | --- |
-| `ValidateGoodManifestAndVerifyContents_*` in `YamlManifest.cpp` | Sets `FullValidation = true` for singleton and four multi-file types across all 12 supported stable versions, including 1.31 (`latest`): all 60 versioned manifest schemas. |
+| `ValidateGoodManifestAndVerifyContents_*` in `YamlManifest.cpp` | Sets `FullValidation = true` for singleton and four multi-file types across all 12 supported stable versions, including 1.30 (`latest`): all 60 versioned manifest schemas. |
 | `ReadGoodManifests` and `ReadBadManifests` in `YamlManifest.cpp` | Enables full validation through `TestManifest`; covers preview-schema acceptance and rejection, including missing-property and pattern diagnostics. |
 | `PackageCollection_Read_SingleSource_1_0` and `PackageCollection_Read_SingleSource_2_0` in `PackageCollection.cpp` | Calls `PackagesJson::TryParseJson`, which loads, populates, and validates against the corresponding embedded package-import schema. |
 | `PackageCollection_Read_SchemaValidationFail`, `PackageCollection_Read_SchemaValidationFail_Id`, and `PackageCollection_Read_BadTimeStamp` | Checks schema-validation failures and diagnostics using package-import schema 1.0. |
