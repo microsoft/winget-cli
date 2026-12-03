@@ -24,6 +24,9 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)resource.h" />
   </ItemGroup>
   <ItemGroup>
-    <ResourceCompile Include="$(MSBuildThisFileDirectory)WinGetSchemas.rc" />
+    <CustomBuild Include="$(MSBuildThisFileDirectory)WinGetSchemas.rc">
+      <CompressionPreprocess>Json</CompressionPreprocess>
+    </CustomBuild>
+    <CompressedResourceInput Include="$(MSBuildThisFileDirectory)..\..\schemas\JSON\packages\*.json" />
   </ItemGroup>
 </Project>

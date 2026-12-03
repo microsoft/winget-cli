@@ -48,7 +48,8 @@ namespace AppInstaller::JsonSchema
 
     Json::Value LoadResourceAsSchemaDoc(PCWSTR resourceName, PCWSTR resourceType)
     {
-        return LoadSchemaDoc(Resource::GetResourceAsString(resourceName, resourceType));
+        auto data = Resource::GetResourceAsDecompressedBytes(resourceName, resourceType);
+        return LoadSchemaDoc({ reinterpret_cast<const char*>(data.data()), data.size() });
     }
 
     void PopulateSchema(const Json::Value& schemaJson, valijson::Schema& schema)

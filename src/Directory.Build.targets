@@ -3,6 +3,8 @@
   <!-- Consume containing solution build targets if present. -->
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" Condition="'' != $([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
 
+  <Import Project="$(MSBuildThisFileDirectory)targets\CompressedResources.targets" Condition="'$(MSBuildProjectExtension)' == '.vcxproj'" />
+
   <!-- Incremental link time code generation writes .iobj and .ipdb files that can be hundreds of megabytes
        per binary. They only pay off across repeated local links, so they are pure disk cost on build agents.
        This must be in Directory.Build.targets rather than Directory.Build.props, as WholeProgramOptimization
