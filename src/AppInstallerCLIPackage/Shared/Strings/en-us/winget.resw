@@ -141,6 +141,10 @@
     <value>Available</value>
     <comment>As in "a new version is available to upgrade to".</comment>
   </data>
+  <data name="ArchitectureHeader" xml:space="preserve">
+    <value>Architecture</value>
+    <comment>Column heading for the installed package's architecture in the list command.</comment>
+  </data>
   <data name="AvailableOptions" xml:space="preserve">
     <value>The following options are available:</value>
     <comment>Message displayed to inform the user about the available options.</comment>
