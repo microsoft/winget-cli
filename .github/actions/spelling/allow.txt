@@ -287,9 +287,11 @@ QCol
 Qspectre
 rclsid
 REBOOTPROMPT
+redist
 Redistributable
 REFCLSID
 reinstaller
+RELATIVEFILEPATH
 removemanifest
 removepin
 removeportablefile
