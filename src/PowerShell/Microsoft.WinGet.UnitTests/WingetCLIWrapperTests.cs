@@ -1,19 +1,21 @@
 // -----------------------------------------------------------------------------
-// <copyright file="AppxModuleHelperTests.cs" company="Microsoft Corporation">
+// <copyright file="WingetCLIWrapperTests.cs" company="Microsoft Corporation">
 //     Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 // </copyright>
 // -----------------------------------------------------------------------------
 
 namespace Microsoft.WinGet.UnitTests
 {
+    extern alias ClientEngine;
+
     using Microsoft.WinGet.Client.Engine.Helpers;
-    using Windows.ApplicationModel;
     using Xunit;
+    using PackageSignatureKind = ClientEngine::Windows.ApplicationModel.PackageSignatureKind;
 
     /// <summary>
-    /// Tests for <see cref="AppxModuleHelper"/>.
+    /// Tests for <see cref="WingetCLIWrapper"/>.
     /// </summary>
-    public class AppxModuleHelperTests
+    public class WingetCLIWrapperTests
     {
         /// <summary>
         /// Tests that only packages published by Microsoft and signed by the Store are trusted.
@@ -23,17 +25,14 @@ namespace Microsoft.WinGet.UnitTests
         /// <param name="expected">Whether the package is trusted.</param>
         [Theory]
         [InlineData("8wekyb3d8bbwe", PackageSignatureKind.Store, true)]
-        [InlineData("8wekyb3d8bbwe", "Store", true)]
         [InlineData("8wekyb3d8bbwe", PackageSignatureKind.None, false)]
-        [InlineData("8wekyb3d8bbwe", "Developer", false)]
+        [InlineData("8wekyb3d8bbwe", PackageSignatureKind.Developer, false)]
         [InlineData("8wekyb3d8bbwe", PackageSignatureKind.Enterprise, false)]
-        [InlineData("8wekyb3d8bbwe", null, false)]
         [InlineData("0000000000000", PackageSignatureKind.Store, false)]
-        [InlineData(null, "Store", false)]
-        [InlineData(null, null, false)]
-        public void IsStoreSignedMicrosoftPackage(string? publisherId, object? signatureKind, bool expected)
+        [InlineData(null, PackageSignatureKind.Store, false)]
+        public void IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind, bool expected)
         {
-            Assert.Equal(expected, AppxModuleHelper.IsStoreSignedMicrosoftPackage(publisherId, signatureKind));
+            Assert.Equal(expected, WingetCLIWrapper.IsStoreSignedMicrosoftPackage(publisherId, signatureKind));
         }
     }
 }

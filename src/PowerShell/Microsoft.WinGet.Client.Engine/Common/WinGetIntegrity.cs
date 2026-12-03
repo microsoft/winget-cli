@@ -20,8 +20,6 @@ namespace Microsoft.WinGet.Client.Engine.Common
     /// </summary>
     internal static class WinGetIntegrity
     {
-        private const int ErrorFileNotFound = 2;
-
         /// <summary>
         /// Verifies winget runs correctly. If it doesn't, tries to find the reason why it failed.
         /// </summary>
@@ -47,8 +45,8 @@ namespace Microsoft.WinGet.Client.Engine.Common
             try
             {
                 // Use the installed package's winget instead of searching CWD or PATH.
-                wingetPath = GetWinGetPath(pwshCmdlet) ?? throw new Win32Exception(ErrorFileNotFound);
-                versionResult = WinGetVersion.RunWinGetVersionFromCLI(pwshCmdlet, wingetPath);
+                wingetPath = WingetCLIWrapper.WinGetFullPath;
+                versionResult = WinGetVersion.RunWinGetVersionFromCLI(pwshCmdlet);
                 versionResult.VerifyExitCode();
             }
             catch (Win32Exception e)
@@ -155,7 +153,7 @@ namespace Microsoft.WinGet.Client.Engine.Common
             }
 
             // First lets check if the file is there, which means it is installed or someone is taking our place.
-            if (File.Exists(WingetCLIWrapper.WinGetFullPath))
+            if (File.Exists(WingetCLIWrapper.WinGetAliasPath))
             {
                 var environmentCategory = GetEnvironmentIntegrityCategory(
                     Utilities.LocalDataWindowsAppPath,
@@ -198,17 +196,6 @@ namespace Microsoft.WinGet.Client.Engine.Common
 
             // If we get here, we know the package is in the machine but not registered for the user.
             return IntegrityCategory.AppInstallerNotRegistered;
-        }
-
-        private static string? GetWinGetPath(PowerShellCmdlet pwshCmdlet)
-        {
-#if USE_PROD_CLSIDS
-            string? location = new AppxModuleHelper(pwshCmdlet).GetStoreSignedAppInstallerPropertyValue("InstallLocation");
-            return string.IsNullOrEmpty(location) ? null : Path.Combine(location, Constants.WinGetExe);
-#else
-            // Development packages are not Store signed.
-            return WingetCLIWrapper.WinGetFullPath;
-#endif
         }
 
         private static bool IsSupportedOSVersion()

@@ -74,11 +74,10 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         /// Runs the winget version command.
         /// </summary>
         /// <param name="pwshCmdlet">PowerShell cmdlet.</param>
-        /// <param name="wingetPath">The full path to the WinGet executable.</param>
         /// <returns>The command result.</returns>
-        public static WinGetCLICommandResult RunWinGetVersionFromCLI(PowerShellCmdlet pwshCmdlet, string wingetPath)
+        public static WinGetCLICommandResult RunWinGetVersionFromCLI(PowerShellCmdlet pwshCmdlet)
         {
-            var wingetCliWrapper = new WingetCLIWrapper(wingetPath);
+            var wingetCliWrapper = new WingetCLIWrapper();
             return wingetCliWrapper.RunCommand(pwshCmdlet, new WinGetCLICommandBuilder().AppendSwitch("--version"));
         }
 
@@ -99,7 +98,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                     return new WinGetVersion(comVersion);
                 }
 
-                versionResult = RunWinGetVersionFromCLI(pwshCmdlet, WingetCLIWrapper.WinGetFullPath);
+                versionResult = RunWinGetVersionFromCLI(pwshCmdlet);
             }
 
             return new WinGetVersion(versionResult.StdOut.Replace(Environment.NewLine, string.Empty));
