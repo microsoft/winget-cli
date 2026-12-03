@@ -66,8 +66,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         private const string AppxManifest = "AppxManifest.xml";
         private const string PackageFullName = "PackageFullName";
         private const string Version = "Version";
-        private const string PublisherId = "PublisherId";
-        private const string SignatureKind = "SignatureKind";
 
         private const string DependencyArchitectureEnvironmentVariable = "WINGET_PACKAGE_MANAGER_REPAIR_DEPENDENCY_ARCHITECTURES";
 
@@ -123,7 +121,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         /// <returns>Result of Get-AppxPackage.</returns>
         public PSObject? GetAppInstallerObject(bool allUsers = false)
         {
-            return this.GetAppxObjects(AppInstallerName, allUsers).FirstOrDefault();
+            return this.GetAppxObject(AppInstallerName, allUsers);
         }
 
         /// <summary>
@@ -132,7 +130,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         /// <returns>Result of Get-AppxPackage.</returns>
         public PSObject? GetWinGetSourceObject()
         {
-            return this.GetAppxObjects(WinGetSourceName).FirstOrDefault();
+            return this.GetAppxObject(WinGetSourceName);
         }
 
         /// <summary>
@@ -340,7 +338,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             }
         }
 
-        private Collection<PSObject> GetAppxObjects(string packageName, bool allUsers = false)
+        private PSObject? GetAppxObject(string packageName, bool allUsers = false)
         {
             var options = new List<string>();
             if (allUsers)
@@ -354,7 +352,8 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                 {
                     { Name, packageName },
                 },
-                options);
+                options)
+                .FirstOrDefault();
         }
 
         private async Task InstallDependenciesAsync(string releaseTag)
@@ -665,7 +664,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             string xamlAssetX86 = string.Format("{0}.x86.appx", xamlPackageName);
             string xamlAssetArm64 = string.Format("{0}.arm64.appx", xamlPackageName);
 
-            var uiXamlObjs = this.GetAppxObjects(xamlPackageName).FirstOrDefault();
+            var uiXamlObjs = this.GetAppxObject(xamlPackageName);
             if (uiXamlObjs is null)
             {
                 var githubRelease = new GitHubClient(RepositoryOwner.Microsoft, RepositoryName.UiXaml, this.pwshCmdlet);

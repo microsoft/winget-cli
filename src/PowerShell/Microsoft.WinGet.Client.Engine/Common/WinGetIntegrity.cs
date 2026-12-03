@@ -175,11 +175,7 @@ namespace Microsoft.WinGet.Client.Engine.Common
             // It could be that AppInstaller package is old or the package is not
             // registered at this point. To know that, call Get-AppxPackage.
             var appxModule = new AppxModuleHelper(pwshCmdlet);
-#if USE_PROD_CLSIDS
-            string? version = appxModule.GetStoreSignedAppInstallerPropertyValue("Version");
-#else
             string? version = appxModule.GetAppInstallerPropertyValue("Version");
-#endif
             if (version is null)
             {
                 // This can happen in Windows Sandbox.
