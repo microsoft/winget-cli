@@ -37,15 +37,11 @@ Added the contract version 30 `InstallOptions.InstallDependenciesOnly` property 
 
 ## Bug Fixes
 
-### Portable installer alias handling
-
-Portable installs now preserve the original executable filename instead of renaming it when an alias is needed.
-For aliases requested through `--rename`, `Commands`, or `PortableCommandAlias`, WinGet creates a hardlink alias and keeps the original file as the source executable.
-
-This change resolves alias failures in non-symlinked scenarios, including cases where WinGet adds the install directory to `PATH` instead of creating links.
-Because the alias is now created as an executable hardlink in the install location, command aliases remain available and consistent even when symlink creation is skipped.
-
 ### Minor Bug Fixes
+* Deferred the portable hardlink-alias feature while retaining cleanup compatibility for aliases created by 1.30 previews. Unverifiable package PATH entries are preserved with guidance for manual review.
+* Prevented portable PATH cleanup from changing unrelated entries that share a directory-name prefix.
+* Prevented portable installation preparation failures from creating empty uninstall registrations or cleaning up an existing installation.
+* Allowed portable installation retries to reuse an exact empty uninstall registration left by an earlier failure, without overwriting populated registrations.
 * Fixed REST search results bypassing locally verifiable package filters and selectors. Extra manifests are retrieved only for complete source result sets of three or fewer packages. Normalized name/publisher criteria remain unvalidated client-side.
 * Fixed installed-package matching incorrectly combining names and publishers from different manifest entries.
 * Prevented unrestricted REST searches when a source declares all requested selectors unsupported.

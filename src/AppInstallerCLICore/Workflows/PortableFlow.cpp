@@ -4,7 +4,6 @@
 #include "PortableFlow.h"
 #include "PortableInstaller.h"
 #include "WorkflowBase.h"
-#include <map>
 #include <winget/Filesystem.h>
 #include <winget/PortableFileEntry.h>
 #include <winget/PortableIndex.h>
@@ -136,7 +135,11 @@ namespace AppInstaller::CLI::Workflow
         {
             if (packageIdentifier != portableInstaller.WinGetPackageIdentifier || sourceIdentifier != portableInstaller.WinGetSourceIdentifier)
             {
-                if (!context.Args.Contains(Execution::Args::Type::Force))
+                if (!portableInstaller.IsUpdate && portableInstaller.PrepareForARPEntryRecovery())
+                {
+                    AICLI_LOG(CLI, Info, << "Reusing empty portable registration for " << portableInstaller.GetProductCode());
+                }
+                else if (!context.Args.Contains(Execution::Args::Type::Force))
                 {
                     AICLI_LOG(CLI, Error, << "Registry match failed, skipping write to uninstall registry");
                     context.Reporter.Error() << Resource::String::PortablePackageAlreadyExists << std::endl;
@@ -207,24 +210,20 @@ namespace AppInstaller::CLI::Workflow
         {
             portableInstaller.RecordToIndex = true;
 
-            // Build a map of installed target path → SHA256 as file entries are created,
-            // so nested installer files that need hardlinks can reuse the hash without re-reading from disk.
-            std::map<std::filesystem::path, std::string> fileHashes;
-
             for (const auto& entry : std::filesystem::directory_iterator(installerPath))
             {
                 std::filesystem::path entryPath = entry.path();
+                PortableFileEntry portableFile;
                 std::filesystem::path relativePath = std::filesystem::relative(entryPath, entryPath.parent_path());
                 std::filesystem::path targetPath = targetInstallDirectory / relativePath;
 
                 if (std::filesystem::is_directory(entryPath))
                 {
-                    entries.emplace_back(PortableFileEntry::CreateDirectoryEntry(entryPath, targetPath));
+                    entries.emplace_back(std::move(PortableFileEntry::CreateDirectoryEntry(entryPath, targetPath)));
                 }
                 else
                 {
-                    const PortableFileEntry& fileEntry = entries.emplace_back(PortableFileEntry::CreateFileEntry(entryPath, targetPath, {}));
-                    fileHashes[std::filesystem::weakly_canonical(targetPath)] = fileEntry.SHA256;
+                    entries.emplace_back(std::move(PortableFileEntry::CreateFileEntry(entryPath, targetPath, {})));
                 }
             }
 
@@ -238,14 +237,12 @@ namespace AppInstaller::CLI::Workflow
                 EnsurePathIsRelative(context, nestedInstallerFile.PortableCommandAlias, "PortableCommandAlias", ManifestError::PortableCommandAliasEscapesDirectory);
                 AICLI_RETURN_VALUE_IF_TERMINATED(context, {});
 
-                const std::filesystem::path& relativeFilePath = ConvertToUTF16(nestedInstallerFile.RelativeFilePath);
-                const std::filesystem::path& targetPath = targetInstallDirectory / relativeFilePath;
-                std::filesystem::path originalFilename = targetPath.filename();
+                const std::filesystem::path& targetPath = targetInstallDirectory / ConvertToUTF16(nestedInstallerFile.RelativeFilePath);
 
                 std::filesystem::path commandAlias;
                 if (nestedInstallerFile.PortableCommandAlias.empty())
                 {
-                    commandAlias = originalFilename;
+                    commandAlias = targetPath.filename();
                 }
                 else
                 {
@@ -253,29 +250,15 @@ namespace AppInstaller::CLI::Workflow
                 }
 
                 Filesystem::AppendExtension(commandAlias, ".exe");
-
-                // If alias differs from original filename, create hardlink
-                // Hardlink will be placed in the same directory as the original file to avoid pathing issues and same-volume restrictions
-                if (commandAlias != originalFilename)
-                {
-                    std::filesystem::path hardlinkPath = targetPath.parent_path() / commandAlias;
-                    auto it = fileHashes.find(std::filesystem::weakly_canonical(targetPath));
-                    THROW_HR_IF_MSG(APPINSTALLER_CLI_ERROR_PORTABLE_INSTALL_FAILED, it == fileHashes.end(), "Hash not found for hardlink target: %ls", targetPath.c_str());
-                    entries.emplace_back(PortableFileEntry::CreateHardlinkEntry(hardlinkPath, targetPath, it->second));
-                }
-                entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(symlinkDirectory / commandAlias, targetPath));
+                entries.emplace_back(std::move(PortableFileEntry::CreateSymlinkEntry(symlinkDirectory / commandAlias, targetPath)));
             }
         }
         else
         {
-            // Non-archive portable case: single executable file
             std::string_view renameArg = context.Args.GetArg(Execution::Args::Type::Rename);
             const std::vector<string_t>& commands = context.Get<Execution::Data::Installer>()->Commands;
+            std::filesystem::path commandAlias = installerPath.filename();
 
-            std::filesystem::path originalFilename = installerPath.filename();
-            std::filesystem::path commandAlias = originalFilename;
-
-            // Determine the command alias from rename arg, commands, or use original filename
             if (!commands.empty())
             {
                 EnsurePathIsRelative(context, commands[0], "CommandAlias", ManifestError::PortableCommandAliasEscapesDirectory);
@@ -288,23 +271,11 @@ namespace AppInstaller::CLI::Workflow
             {
                 commandAlias = ConvertToUTF16(renameArg);
             }
+            AppInstaller::Filesystem::AppendExtension(commandAlias, ".exe");
 
-            Filesystem::AppendExtension(commandAlias, ".exe");
-
-            // Target path for the original file (keeps its original name)
-            const std::filesystem::path& targetFullPath = targetInstallDirectory / originalFilename;
-            
-            // Create file entry for original (with original name) - this computes SHA256
-            std::string fileSha256 = Utility::SHA256::ConvertToString(Utility::SHA256::ComputeHashFromFile(installerPath));
-            entries.emplace_back(PortableFileEntry::CreateFileEntry(installerPath, targetFullPath, fileSha256));
-
-            // If alias differs from original filename, create hardlink
-            if (commandAlias != originalFilename)
-            {
-                std::filesystem::path hardlinkPath = targetInstallDirectory / commandAlias;
-                entries.emplace_back(PortableFileEntry::CreateHardlinkEntry(hardlinkPath, targetFullPath, fileSha256));
-            }
-            entries.emplace_back(PortableFileEntry::CreateSymlinkEntry(symlinkDirectory / commandAlias, targetFullPath));
+            const std::filesystem::path& targetFullPath = targetInstallDirectory / commandAlias;
+            entries.emplace_back(std::move(PortableFileEntry::CreateFileEntry(installerPath, targetFullPath, {})));
+            entries.emplace_back(std::move(PortableFileEntry::CreateSymlinkEntry(symlinkDirectory / commandAlias, targetFullPath)));
         }
 
         return entries;
@@ -318,6 +289,7 @@ namespace AppInstaller::CLI::Workflow
         EnsureSupportForPortableInstallScope(context, portableInstaller.GetScope());
         AICLI_RETURN_IF_TERMINATED(context);
 
+        bool installAttempted = false;
         try
         {
             context.Reporter.Info() << Resource::String::InstallFlowStartingPackageInstall << std::endl;
@@ -340,6 +312,7 @@ namespace AppInstaller::CLI::Workflow
                 }
             }
 
+            installAttempted = true;
             portableInstaller.Install(installType);
             context.Add<Execution::Data::CorrelatedAppsAndFeaturesEntries>({ portableInstaller.GetAppsAndFeaturesEntry() });
             context.Add<Execution::Data::OperationReturnCode>(ERROR_SUCCESS);
@@ -349,7 +322,7 @@ namespace AppInstaller::CLI::Workflow
         {
             context.Add<Execution::Data::OperationReturnCode>(Workflow::HandleException(context, std::current_exception()));
 
-            if (!portableInstaller.IsUpdate)
+            if (installAttempted && !portableInstaller.IsUpdate && portableInstaller.HasRegistrationWrites())
             {
                 context.Reporter.Warn() << Resource::String::PortableInstallFailed << std::endl;
                 portableInstaller.PrepareForCleanUp();
