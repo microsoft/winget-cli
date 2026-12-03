@@ -924,3 +924,47 @@ TEST_CASE("EnsureOutputLocaleIsCommonArgument", "[command][output-locale]")
     REQUIRE(itr->Type() == ArgumentType::Standard);
 }
 
+TEST_CASE("ParseArguments_OutputEncoding", "[command][output-encoding]")
+{
+    Args args;
+    TestCommand command({ Argument::ForType(Args::Type::OutputEncoding) });
+
+    Invocation inv{ std::vector<std::string>{ "--output-encoding=utf8" } };
+
+    command.ParseArguments(inv, args);
+
+    RequireValueParsedToArg("utf8", command.m_args[0], args);
+}
+
+TEST_CASE("ValidateArguments_OutputEncoding", "[command][output-encoding]")
+{
+    TestCommand command({ Argument::ForType(Args::Type::OutputEncoding) });
+
+    for (const auto& value : { "console"s, "utf8"s, "Console"s, "UTF8"s })
+    {
+        Args args;
+        args.AddArg(Args::Type::OutputEncoding, value);
+        REQUIRE_NOTHROW(command.ValidateArguments(args));
+    }
+
+    auto expectedMessage = CLI::Resource::String::InvalidArgumentValueError(
+        Argument::ForType(Args::Type::OutputEncoding).Name(),
+        "console, utf8"_liv);
+
+    Args args;
+    args.AddArg(Args::Type::OutputEncoding, "utf-16"s);
+    REQUIRE_COMMAND_EXCEPTION(command.ValidateArguments(args), expectedMessage);
+}
+
+TEST_CASE("EnsureOutputEncodingIsCommonArgument", "[command][output-encoding]")
+{
+    std::vector<Argument> commonArgs;
+    Argument::GetCommon(commonArgs);
+
+    auto itr = std::find_if(commonArgs.begin(), commonArgs.end(), [](const Argument& arg) { return arg.ExecArgType() == Args::Type::OutputEncoding; });
+
+    REQUIRE(itr != commonArgs.end());
+    REQUIRE("output-encoding" == itr->Name());
+    REQUIRE(itr->Type() == ArgumentType::Standard);
+}
+
