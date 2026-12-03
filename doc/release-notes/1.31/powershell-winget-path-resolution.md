@@ -2,4 +2,4 @@
 
 ### Minor Bug Fixes
 
-* Fixed `Assert-WinGetPackageManager` and `Repair-WinGetPackageManager` running a `winget.exe` from the current directory. They now only run `winget.exe` from the installed App Installer package, while still checking PATH and app-execution alias availability.
+* Fixed PowerShell CLI-backed commands to consistently use the installed, Store-signed WinGet executable instead of searching the current directory or PATH. `Assert-WinGetPackageManager` and `Repair-WinGetPackageManager` still check PATH and app-execution alias availability.

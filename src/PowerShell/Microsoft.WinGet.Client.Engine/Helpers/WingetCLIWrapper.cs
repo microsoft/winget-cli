@@ -7,17 +7,24 @@
 namespace Microsoft.WinGet.Client.Engine.Helpers
 {
     using System;
+    using System.ComponentModel;
     using System.Diagnostics;
     using System.IO;
+    using System.Linq;
     using Microsoft.WinGet.Client.Engine.Common;
     using Microsoft.WinGet.Client.Engine.Exceptions;
     using Microsoft.WinGet.Common.Command;
+    using Windows.ApplicationModel;
+    using Windows.Management.Deployment;
 
     /// <summary>
     /// Calls winget directly.
     /// </summary>
     internal class WingetCLIWrapper
     {
+        private const int ErrorFileNotFound = 2;
+        private const string MicrosoftPublisherId = "8wekyb3d8bbwe";
+
         /// <summary>
         /// The file name to use in start info.
         /// </summary>
@@ -26,21 +33,25 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         /// <summary>
         /// Initializes a new instance of the <see cref="WingetCLIWrapper"/> class.
         /// </summary>
-        /// <param name="wingetPath">The full path to the WinGet executable.</param>
-        public WingetCLIWrapper(string wingetPath)
+        public WingetCLIWrapper()
         {
-            this.wingetPath = wingetPath ?? throw new ArgumentNullException(nameof(wingetPath));
-
             if (Utilities.ExecutingAsSystem)
             {
                 throw new NotSupportedException();
             }
+
+            this.wingetPath = WinGetFullPath;
         }
+
+        /// <summary>
+        /// Gets the current path to the installed WinGet executable.
+        /// </summary>
+        public static string WinGetFullPath => GetWinGetPath();
 
         /// <summary>
         /// Gets the WinGet app execution alias path in the package family directory.
         /// </summary>
-        public static string WinGetFullPath
+        public static string WinGetAliasPath
         {
             get
             {
@@ -49,6 +60,17 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                     Constants.WingetPackageFamilyName,
                     Constants.WinGetExe);
             }
+        }
+
+        /// <summary>
+        /// Checks if a package is published by Microsoft and signed by the Store.
+        /// </summary>
+        /// <param name="publisherId">The PublisherId of the package.</param>
+        /// <param name="signatureKind">The SignatureKind of the package.</param>
+        /// <returns>True if the package is published by Microsoft and signed by the Store.</returns>
+        internal static bool IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind)
+        {
+            return publisherId == MicrosoftPublisherId && signatureKind == PackageSignatureKind.Store;
         }
 
         /// <summary>
@@ -86,6 +108,32 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             }
 
             throw new WinGetCLITimeoutException(builder.Command, builder.Parameters);
+        }
+
+        private static string GetWinGetPath()
+        {
+#if USE_PROD_CLSIDS
+            Func<Package, bool> packageFilter = p => IsStoreSignedMicrosoftPackage(p.Id.PublisherId, p.SignatureKind);
+#else
+            // Development packages are not Store signed.
+            Func<Package, bool> packageFilter = _ => true;
+#endif
+
+            var package = new PackageManager()
+                .FindPackagesForUserWithPackageTypes(string.Empty, Constants.WingetPackageFamilyName, PackageTypes.Main)
+                .FirstOrDefault(packageFilter);
+            string? location = package?.InstalledLocation.Path;
+            if (string.IsNullOrEmpty(location))
+            {
+                throw new Win32Exception(ErrorFileNotFound);
+            }
+
+#if USE_PROD_CLSIDS
+            return Path.Combine(location, Constants.WinGetExe);
+#else
+            // Development packages need alias activation to resolve their framework dependencies.
+            return WinGetAliasPath;
+#endif
         }
     }
 }
