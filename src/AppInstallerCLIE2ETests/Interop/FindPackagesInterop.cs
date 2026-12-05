@@ -7,6 +7,7 @@
 namespace AppInstallerCLIE2ETests.Interop
 {
     using System;
+    using System.Threading.Tasks;
     using Microsoft.Management.Deployment;
     using Microsoft.Management.Deployment.Projection;
     using NUnit.Framework;
@@ -64,6 +65,82 @@ namespace AppInstallerCLIE2ETests.Interop
 
             // Assert
             Assert.That(searchResult.Count, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Rejects null search inputs without disconnecting the catalog.
+        /// </summary>
+        /// <param name="input">The null input to test.</param>
+        /// <param name="asynchronous">Whether to use the asynchronous method.</param>
+        /// <returns>A task representing the test.</returns>
+        [TestCase("options", false)]
+        [TestCase("filter", false)]
+        [TestCase("selector", false)]
+        [TestCase("options", true)]
+        [TestCase("filter", true)]
+        [TestCase("selector", true)]
+        public async Task FindPackagesRejectsNullInput(string input, bool asynchronous)
+        {
+            var catalog = this.testSource.Connect().PackageCatalog;
+            Assert.That(catalog, Is.Not.Null);
+            var options = this.TestFactory.CreateFindPackagesOptions();
+            if (input == "options")
+            {
+                options = null;
+            }
+            else if (input == "filter")
+            {
+                options.Filters.Add(null);
+            }
+            else
+            {
+                options.Selectors.Add(null);
+            }
+
+            var result = asynchronous ? await catalog.FindPackagesAsync(options) : catalog.FindPackages(options);
+            Assert.That(result.Status, Is.EqualTo(FindPackagesResultStatus.InvalidOptions));
+            Assert.That(result.ExtendedErrorCode.HResult, Is.EqualTo(Constants.ErrorCode.E_INVALIDARG));
+
+            var validResult = catalog.FindPackages(this.TestFactory.CreateFindPackagesOptions());
+            Assert.That(validResult.Status, Is.EqualTo(FindPackagesResultStatus.Ok));
+        }
+
+        /// <summary>
+        /// Rejects null package version and installer options without disconnecting the package objects.
+        /// </summary>
+        [Test]
+        public void PackageVersionRejectsNullInputs()
+        {
+            var package = this.FindOnePackage(this.testSource, PackageMatchField.Id, PackageFieldMatchOption.Equals, "AppInstallerTest.PackageInstallerInfo").CatalogPackage;
+            var versionId = package.AvailableVersions[0];
+            var version = package.GetPackageVersionInfo(versionId);
+            Assert.That(version, Is.Not.Null);
+
+            Assert.That(() => package.GetPackageVersionInfo(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
+            Assert.That(package.GetPackageVersionInfo(versionId), Is.Not.Null);
+
+            Assert.That(() => version.HasApplicableInstaller(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
+            Assert.That(version.Version, Is.EqualTo(versionId.Version));
+
+            Assert.That(() => version.GetApplicableInstaller(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
+            Assert.That(version.Version, Is.EqualTo(versionId.Version));
+        }
+
+        /// <summary>
+        /// Rejects a null composite catalog entry without disconnecting the manager.
+        /// </summary>
+        [Test]
+        public void CompositeCatalogRejectsNullEntry()
+        {
+            var options = this.TestFactory.CreateCreateCompositePackageCatalogOptions();
+            options.Catalogs.Add(null);
+            Assert.That(() => this.packageManager.CreateCompositePackageCatalog(options), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
+
+            options.Catalogs.Clear();
+            options.Catalogs.Add(this.testSource);
+            var composite = this.packageManager.CreateCompositePackageCatalog(options);
+            Assert.That(composite, Is.Not.Null);
+            Assert.That(composite.IsComposite, Is.True);
         }
 
         /// <summary>

@@ -282,6 +282,9 @@
     <ClCompile Include="PackageTableSortHelper.cpp" />
     <ClCompile Include="PackageObjectAccess.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir)..\Microsoft.Management.Deployment;$(ProjectDir)..\Microsoft.Management.Deployment\$(PlatformTarget)\$(Configuration)\Generated Files;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- Deployment's COM implementation headers use MSVC uuid attributes, which require permissive mode. -->
+      <AdditionalOptions>%(AdditionalOptions) /permissive</AdditionalOptions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="PackageTrackingCatalog.cpp" />
     <ClCompile Include="PackageVersionDataManifest.cpp" />

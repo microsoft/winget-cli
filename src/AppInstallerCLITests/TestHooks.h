@@ -25,6 +25,27 @@
 static_assert(false, "Test hooks have been disabled");
 #endif
 
+namespace AppInstaller::CLI::Execution
+{
+    struct COMContext;
+    struct OrchestratorQueueItem;
+}
+
+namespace winrt::Microsoft::Management::Deployment
+{
+    struct CatalogPackage;
+    struct InstallOptions;
+
+    namespace implementation
+    {
+        std::unique_ptr<AppInstaller::CLI::Execution::OrchestratorQueueItem> CreateQueueItemForInstall(
+            std::unique_ptr<AppInstaller::CLI::Execution::COMContext> comContext,
+            CatalogPackage package,
+            InstallOptions options,
+            bool isUpgrade);
+    }
+}
+
 namespace AppInstaller
 {
     // Don't forget to clear the overrides after use!
