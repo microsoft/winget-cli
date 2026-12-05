@@ -32,10 +32,35 @@ namespace Microsoft.WinGet.UnitTests
             }
 
             tempFile.Dispose();
-            tempFile.Dispose();
 
             Assert.False(File.Exists(tempFile.FullPath));
             Assert.False(Directory.Exists(directory));
+        }
+
+        /// <summary>
+        /// Repeated disposal does not remove a file recreated at the same path.
+        /// </summary>
+        [Fact]
+        public void Dispose_AlreadyDisposed_LeavesRecreatedFile()
+        {
+            TempFile tempFile = new (fileName: "test.txt");
+            string directory = Path.GetDirectoryName(tempFile.FullPath) ?? throw new IOException("Temporary file has no parent directory.");
+            tempFile.CreateFile();
+            tempFile.Dispose();
+            Directory.CreateDirectory(directory);
+
+            try
+            {
+                File.WriteAllText(tempFile.FullPath, "replacement");
+                tempFile.Dispose();
+
+                Assert.True(File.Exists(tempFile.FullPath));
+            }
+            finally
+            {
+                File.Delete(tempFile.FullPath);
+                Directory.Delete(directory);
+            }
         }
 
         /// <summary>
