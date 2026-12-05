@@ -5,6 +5,7 @@
 #include "TestSource.h"
 #include "CatalogPackage.h"
 #include "PackageVersionInfo.h"
+#include "PackageCatalog.h"
 
 namespace Deployment = winrt::Microsoft::Management::Deployment;
 namespace Implementation = Deployment::implementation;
@@ -97,4 +98,33 @@ TEST_CASE("PackageObjectAccess_RetainsLocalPackage", "[COM]")
     REQUIRE_FALSE(weakPackage.expired());
     result.reset();
     REQUIRE(weakPackage.expired());
+}
+
+TEST_CASE("PackageObjectAccess_RejectsNullSearchInputs", "[COM]")
+{
+    auto catalog = winrt::make_self<Implementation::PackageCatalog>();
+
+    auto result = catalog->FindPackages(Deployment::FindPackagesOptions{ nullptr });
+    REQUIRE(result.Status() == Deployment::FindPackagesResultStatus::InvalidOptions);
+}
+
+TEST_CASE("PackageObjectAccess_RejectsNullVersionKey", "[COM]")
+{
+    auto repositoryPackage = TestCommon::TestCompositePackage::Make(std::vector<AppInstaller::Manifest::Manifest>{});
+    auto localPackage = winrt::make_self<Implementation::CatalogPackage>();
+    localPackage->Initialize({}, repositoryPackage);
+
+    REQUIRE_THROWS_HR(
+        localPackage->GetPackageVersionInfo(Deployment::PackageVersionId{ nullptr }),
+        E_INVALIDARG);
+}
+
+TEST_CASE("PackageObjectAccess_RejectsNullInstallOptions", "[COM]")
+{
+    auto repositoryVersion = TestCommon::TestPackageVersion::Make(AppInstaller::Manifest::Manifest{});
+    auto localVersion = winrt::make_self<Implementation::PackageVersionInfo>();
+    localVersion->Initialize(repositoryVersion);
+
+    REQUIRE_THROWS_HR(localVersion->HasApplicableInstaller(Deployment::InstallOptions{ nullptr }), E_INVALIDARG);
+    REQUIRE_THROWS_HR(localVersion->GetApplicableInstaller(Deployment::InstallOptions{ nullptr }), E_INVALIDARG);
 }
