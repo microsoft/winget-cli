@@ -282,7 +282,7 @@ package version, and `MinimumOSVersion`.
 
 Exposing that behavior on `ValidationOptions` would make a manifest-validation operation unexpectedly
 perform network I/O and potentially download large files, while doing nothing for EXE, MSI, portable,
-and other installer types. A future API options may expose MSIX payload validation with a name and operation
+and other installer types. A future API may expose MSIX payload validation with a name and operation
 contract that make its network, progress, cancellation, and cleanup behavior explicit.
 
 ### Result behavior
