@@ -1068,6 +1068,8 @@ TEST_CASE("PortableInstallFlow_RollbackInstallation", "[InstallFlow][workflow][P
     TestHook::SetIsRunningWithNonDefaultFullToken_Override tokenOverride(false);
     const bool archive = GENERATE(false, true);
     TempDirectory target("RollbackPlanningTarget", false);
+    // Avoid the known short/long-path mismatch in portable uninstall verification.
+    const auto targetPath = std::filesystem::canonical(target.GetPath().parent_path()) / target.GetPath().filename();
     TempDirectory extracted("RollbackPlanningArchive", true);
     TempDirectory links("RollbackPlanningLinks", true);
     TempFile source("RollbackPlanningOriginal.exe");
@@ -1098,16 +1100,16 @@ TEST_CASE("PortableInstallFlow_RollbackInstallation", "[InstallFlow][workflow][P
     context.Add<Data::Installer>(manifestInstaller);
     context.Add<Data::InstallerPath>(archive ? extracted.GetPath() : source.GetPath());
     AppInstaller::CLI::Portable::PortableInstaller installer(ScopeEnum::User, Architecture::X64, "RollbackPlanning");
-    installer.TargetInstallLocation = target.GetPath();
+    installer.TargetInstallLocation = targetPath;
     context.Add<Data::PortableInstaller>(std::move(installer));
     PortableInstallImpl(context);
     INFO(output.str());
     REQUIRE_FALSE(context.IsTerminated());
     REQUIRE(context.Get<Data::OperationReturnCode>() == ERROR_SUCCESS);
-    const auto expectedTarget = target.GetPath() / (archive ? L"bin\\original.exe" : L"command.exe");
+    const auto expectedTarget = targetPath / (archive ? L"bin\\original.exe" : L"command.exe");
     REQUIRE(SHA256::AreEqual(expectedHash, SHA256::ComputeHashFromFile(expectedTarget)));
     REQUIRE(AppInstaller::Filesystem::VerifySymlink(links.GetPath() / L"command.exe", expectedTarget));
-    REQUIRE_FALSE(std::filesystem::exists(archive ? target.GetPath() / L"bin\\command.exe" : target.GetPath() / source.GetPath().filename()));
+    REQUIRE_FALSE(std::filesystem::exists(archive ? targetPath / L"bin\\command.exe" : targetPath / source.GetPath().filename()));
     AppInstaller::CLI::Portable::PortableInstaller uninstaller(ScopeEnum::User, Architecture::X64, "RollbackPlanning");
     REQUIRE(uninstaller.VerifyExpectedState());
     uninstaller.Uninstall();
