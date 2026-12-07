@@ -14,7 +14,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
     using Microsoft.WinGet.Client.Engine.Common;
     using Microsoft.WinGet.Client.Engine.Exceptions;
     using Microsoft.WinGet.Common.Command;
-    using Windows.ApplicationModel;
     using Windows.Management.Deployment;
 
     /// <summary>
@@ -23,7 +22,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
     internal class WingetCLIWrapper
     {
         private const int ErrorFileNotFound = 2;
-        private const string MicrosoftPublisherId = "8wekyb3d8bbwe";
 
         /// <summary>
         /// The file name to use in start info.
@@ -60,17 +58,6 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                     Constants.WingetPackageFamilyName,
                     Constants.WinGetExe);
             }
-        }
-
-        /// <summary>
-        /// Checks if a package is published by Microsoft and signed by the Store.
-        /// </summary>
-        /// <param name="publisherId">The PublisherId of the package.</param>
-        /// <param name="signatureKind">The SignatureKind of the package.</param>
-        /// <returns>True if the package is published by Microsoft and signed by the Store.</returns>
-        internal static bool IsStoreSignedMicrosoftPackage(string? publisherId, PackageSignatureKind signatureKind)
-        {
-            return publisherId == MicrosoftPublisherId && signatureKind == PackageSignatureKind.Store;
         }
 
         /// <summary>
@@ -112,16 +99,9 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
 
         private static string GetWinGetPath()
         {
-#if USE_PROD_CLSIDS
-            Func<Package, bool> packageFilter = p => IsStoreSignedMicrosoftPackage(p.Id.PublisherId, p.SignatureKind);
-#else
-            // Development packages are not Store signed.
-            Func<Package, bool> packageFilter = _ => true;
-#endif
-
             var package = new PackageManager()
                 .FindPackagesForUserWithPackageTypes(string.Empty, Constants.WingetPackageFamilyName, PackageTypes.Main)
-                .FirstOrDefault(packageFilter);
+                .FirstOrDefault();
             string? location = package?.InstalledLocation.Path;
             if (string.IsNullOrEmpty(location))
             {
