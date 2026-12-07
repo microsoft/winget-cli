@@ -1,0 +1,45 @@
+name: Check Spelling (Report)
+
+on:
+  workflow_run:
+    workflows:
+      - Check Spelling
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  dispatcher:
+    name: Dispatch
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.event == 'pull_request'
+    permissions:
+      actions: read
+    outputs:
+      followup: ${{ steps.dispatch.outputs.followup }}
+      trigger: ${{ steps.dispatch.outputs.trigger-event }}
+    steps:
+      - name: Dispatch
+        id: dispatch
+        uses: check-spelling/check-spelling@4d84e1a95afe6d8ca863d45630146e7163be392d # v0.0.27
+        with:
+          checkout: false
+          task: followup
+          run-id: ${{ github.event.workflow_run.id }}
+
+  comment-pr:
+    name: Report (PR)
+    runs-on: ubuntu-latest
+    needs: dispatcher
+    permissions:
+      actions: read
+      pull-requests: write
+    if: needs.dispatcher.outputs.followup && needs.dispatcher.outputs.trigger == 'pull_request'
+    steps:
+      - name: comment
+        uses: check-spelling/check-spelling@4d84e1a95afe6d8ca863d45630146e7163be392d # v0.0.27
+        with:
+          checkout: false
+          task: ${{ needs.dispatcher.outputs.followup }}
+          run-id: ${{ github.event.workflow_run.id }}
