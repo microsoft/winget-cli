@@ -20,6 +20,10 @@ jobs:
       followup: ${{ steps.dispatch.outputs.followup }}
       trigger: ${{ steps.dispatch.outputs.trigger-event }}
     steps:
+      # Both jobs use the dependency pins recorded for this workflow.
+      - name: Lock spelling dependencies
+        if: ${{ false }}
+        uses: $/.github/actions/spelling-dependencies
       - name: Dispatch
         id: dispatch
         uses: check-spelling/check-spelling@4d84e1a95afe6d8ca863d45630146e7163be392d # v0.0.27

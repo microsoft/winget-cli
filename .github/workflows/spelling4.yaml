@@ -36,6 +36,10 @@ jobs:
       # note: If you use only_check_changed_files, you do not want cancel-in-progress
       cancel-in-progress: true
     steps:
+      # Records the runtime-created local actions' dependencies in this workflow's lockfile entry.
+      - name: Lock spelling dependencies
+        if: ${{ false }}
+        uses: $/.github/actions/spelling-dependencies
       - name: check-spelling
         id: spelling
         uses: check-spelling/check-spelling@4d84e1a95afe6d8ca863d45630146e7163be392d # v0.0.27
