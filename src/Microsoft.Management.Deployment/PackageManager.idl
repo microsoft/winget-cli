@@ -533,7 +533,7 @@ namespace Microsoft.Management.Deployment
             AuthenticationInfo AuthenticationInfo { get; };
         }
 
-        [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, 31)]
+        [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, 30)]
         {
             /// The package installer release date declared in the manifest, as midnight UTC of that date.
             /// Null if the manifest does not declare a release date or the value is not a valid date.
