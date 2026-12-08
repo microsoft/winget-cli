@@ -1,7 +1,6 @@
 # Commit triggers
 trigger:
 - master
-- 'release-*'
 
 # PR triggers
 pr:
@@ -9,6 +8,7 @@ pr:
     include:
     - master
     - 'feature/*'
+    - 'release-*'
   paths:
     include:
     - azure-pipelines.yml
