@@ -41,7 +41,7 @@ The same Microsoft Store package will be made available via our [Releases](https
 
 ### Troubleshooting
 
-Please read our [troubleshooting guide](/doc/troubleshooting/README.md).
+Please read our [troubleshoooting guide](/doc/troubleshooting/README.md).
 
 ## PowerShell Module
 
