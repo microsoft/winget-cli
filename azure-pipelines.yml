@@ -1,6 +1,7 @@
 # Commit triggers
 trigger:
 - master
+- 'release-*'
 
 # PR triggers
 pr:
