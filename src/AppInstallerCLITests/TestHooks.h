@@ -151,6 +151,8 @@ namespace AppInstaller
             std::string_view currentUrl,
             std::string_view location,
             std::vector<DownloadRequestHeader>& requestHeaders);
+        void SetWinINetNoProgressTimeoutForTest(std::chrono::milliseconds timeout);
+        void ResetWinINetNoProgressTimeoutForTest();
     }
 }
 

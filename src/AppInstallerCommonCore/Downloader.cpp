@@ -16,6 +16,8 @@
 #include "HttpStream/HttpRandomAccessStream.h"
 #include "Public/winget/ThreadGlobals.h"
 
+#include <atomic>
+
 using namespace AppInstaller::Runtime;
 using namespace AppInstaller::Settings;
 using namespace AppInstaller::Filesystem;
@@ -28,6 +30,22 @@ namespace AppInstaller::Utility
 {
     namespace
     {
+        constexpr auto DefaultWinINetNoProgressTimeout = std::chrono::minutes{ 5 };
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        std::atomic<std::chrono::milliseconds::rep> s_WinINetNoProgressTimeoutMs{
+            std::chrono::duration_cast<std::chrono::milliseconds>(DefaultWinINetNoProgressTimeout).count()
+        };
+#endif
+
+        std::chrono::milliseconds GetWinINetNoProgressTimeout()
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            return std::chrono::milliseconds{ s_WinINetNoProgressTimeoutMs.load() };
+#else
+            return DefaultWinINetNoProgressTimeout;
+#endif
+        }
+
         std::wstring GetHttpQueryString(const wil::unique_hinternet& urlFile, DWORD queryProperty)
         {
             std::wstring result = {};
@@ -164,6 +182,8 @@ namespace AppInstaller::Utility
                 THROW_WIN32_IF_MSG(error, error != ERROR_IO_PENDING, "WinINet request failed.");
 
                 auto cancelPending = wil::scope_exit([&] { Close(); });
+                const auto timeout = GetWinINetNoProgressTimeout();
+                const auto deadline = std::chrono::steady_clock::now() + timeout;
                 while (!progress.IsCancelledBy(CancelReason::Any))
                 {
                     if (m_completed.wait(50))
@@ -176,6 +196,16 @@ namespace AppInstaller::Utility
                         cancelPending.release();
                         THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
                         return true;
+                    }
+
+                    if (std::chrono::steady_clock::now() >= deadline)
+                    {
+                        AICLI_LOG(Core, Error, << "WinINet request made no progress for " << timeout.count()
+                            << " ms. Check the network connection or configured proxy.");
+                        THROW_HR_MSG(
+                            HRESULT_FROM_WIN32(ERROR_TIMEOUT),
+                            "WinINet request made no progress before the timeout. Check the network connection or configured proxy."
+                        );
                     }
                 }
 
@@ -253,6 +283,18 @@ namespace AppInstaller::Utility
             std::vector<DownloadRequestHeader>& requestHeaders)
         {
             return ApplyRedirectPolicy(currentUrl, location, requestHeaders);
+        }
+
+        void SetWinINetNoProgressTimeoutForTest(std::chrono::milliseconds timeout)
+        {
+            s_WinINetNoProgressTimeoutMs.store(timeout.count());
+        }
+
+        void ResetWinINetNoProgressTimeoutForTest()
+        {
+            s_WinINetNoProgressTimeoutMs.store(
+                std::chrono::duration_cast<std::chrono::milliseconds>(DefaultWinINetNoProgressTimeout).count()
+            );
         }
     }
 #endif
@@ -593,7 +635,31 @@ namespace AppInstaller::Utility
         // Use std::ofstream::app to append to previous empty file so that it will not
         // create a new file and clear motw.
         std::ofstream outfile(dest, std::ofstream::binary | std::ofstream::app);
-        return WinINetDownloadToStream(url, outfile, progress, info);
+        auto removeIncompleteDownload = [&]
+        {
+            outfile.close();
+            std::error_code ec;
+            std::filesystem::remove(dest, ec);
+            if (ec)
+            {
+                AICLI_LOG(Core, Warning, << "Failed to remove incomplete download at " << dest << ": " << ec.message());
+            }
+        };
+
+        try
+        {
+            auto result = WinINetDownloadToStream(url, outfile, progress, info);
+            if (result.Sha256Hash.empty())
+            {
+                removeIncompleteDownload();
+            }
+            return result;
+        }
+        catch (...)
+        {
+            removeIncompleteDownload();
+            throw;
+        }
     }
 
     using namespace std::string_view_literals;
