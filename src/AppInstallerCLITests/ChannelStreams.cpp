@@ -343,7 +343,7 @@ TEST_CASE("Utf8ToCodePageStreamBuf_DoesNotReplayPartiallyWrittenOutput", "[Chann
     }
 
     // The bytes that were emitted before the failure are not written again when the held output is
-    // flushed, so the recovery cannot turn "ABCDE" into "ABABCDE".
+    // flushed, so the recovery cannot repeat them.
     REQUIRE(target.Written() == "AB");
     REQUIRE(output.bad());
 }
