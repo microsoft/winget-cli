@@ -5,6 +5,7 @@
 #include "TestSettings.h"
 #include "TestHooks.h"
 #include <AppInstallerRuntime.h>
+#include <AppInstallerStrings.h>
 #include <winget/Settings.h>
 #include "AppInstallerLogging.h"
 
@@ -649,6 +650,29 @@ TEST_CASE("UserSettingsCreateFiles", "[settings]")
         REQUIRE(std::filesystem::exists(settingsPath));
         REQUIRE(std::filesystem::exists(settingsBackupPath));
     }
+}
+
+TEST_CASE("UserSettingsRestoreBackup", "[settings]")
+{
+    auto again = DeleteUserSettingsFiles();
+    const bool primaryExists = GENERATE(false, true);
+    CAPTURE(primaryExists);
+    if (primaryExists)
+    {
+        SetSetting(Stream::PrimaryUserSettings, s_badJson);
+    }
+    SetSetting(Stream::BackupUserSettings, s_goodJson);
+
+    UserSettingsTest settings;
+    REQUIRE(settings.GetType() == UserSettingsType::Backup);
+    settings.PrepareToShellExecuteFile();
+
+    auto content = Stream{ Stream::PrimaryUserSettings }.Get();
+    REQUIRE(content);
+    REQUIRE(AppInstaller::Utility::ReadEntireStream(*content) == (primaryExists ? s_badJson : s_goodJson));
+    content = Stream{ Stream::BackupUserSettings }.Get();
+    REQUIRE(content);
+    REQUIRE(AppInstaller::Utility::ReadEntireStream(*content) == s_goodJson);
 }
 
 TEST_CASE("SettingProgressBar", "[settings]")

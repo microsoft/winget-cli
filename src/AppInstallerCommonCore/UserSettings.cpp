@@ -861,48 +861,36 @@ namespace AppInstaller::Settings
 
     void UserSettings::PrepareToShellExecuteFile(bool admin) const
     {
-        if (admin)
+        if (admin && !IsRunningAsAdminOrSystem())
         {
-            if (IsRunningAsAdminOrSystem())
+            return;
+        }
+
+        UserSettingsType settingsType = admin ? m_adminType : GetType();
+        Stream primarySettings{ admin ? Stream::PrimaryAdminSettingsFile : Stream::PrimaryUserSettings };
+        Stream backupSettings{ admin ? Stream::BackupAdminSettingsFile : Stream::BackupUserSettings };
+
+        if (settingsType == UserSettingsType::Default)
+        {
+            if (!std::filesystem::exists(primarySettings.GetPath()))
             {
-                if (m_adminType == UserSettingsType::Standard)
-                {
-                    auto stream = Stream{ Stream::PrimaryAdminSettingsFile }.Get();
-                    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), !stream);
-                    auto content = Utility::ReadEntireStream(*stream);
-                    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_READ_FAULT), stream->fail());
-                    THROW_HR_IF(E_UNEXPECTED, !Stream{ Stream::BackupAdminSettingsFile }.Set(content));
-                    AICLI_LOG(Core, Info, << "Copied protected settings to backup file");
-                }
-                else
-                {
-                    CreateAdminSettingsFile();
-                }
+                THROW_HR_IF(E_UNEXPECTED, !primarySettings.Set(s_SettingEmpty));
+                AICLI_LOG(Core, Info, << "Created new " << (admin ? "protected settings" : "settings") << " file");
             }
         }
-        else
+        else if (settingsType == UserSettingsType::Standard ||
+            (settingsType == UserSettingsType::Backup && !std::filesystem::exists(primarySettings.GetPath())))
         {
-            UserSettingsType userSettingType = GetType();
-
-            if (userSettingType == UserSettingsType::Default)
-            {
-                Stream primarySettings{ Stream::PrimaryUserSettings };
-
-                // Create settings file if it doesn't exist.
-                if (!std::filesystem::exists(primarySettings.GetPath()))
-                {
-                    std::ignore = primarySettings.Set(s_SettingEmpty);
-                    AICLI_LOG(Core, Info, << "Created new settings file");
-                }
-            }
-            else if (userSettingType == UserSettingsType::Standard)
-            {
-                // Settings file was loaded correctly, create backup.
-                auto from = SettingsFilePath();
-                auto to = Stream{ Stream::BackupUserSettings }.GetPath();
-                std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing);
-                AICLI_LOG(Core, Info, << "Copied settings to backup file");
-            }
+            const bool restore = settingsType == UserSettingsType::Backup;
+            auto& source = restore ? backupSettings : primarySettings;
+            auto& target = restore ? primarySettings : backupSettings;
+            auto stream = source.Get();
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), !stream);
+            auto content = Utility::ReadEntireStream(*stream);
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_READ_FAULT), stream->fail());
+            THROW_HR_IF(E_UNEXPECTED, !target.Set(content));
+            AICLI_LOG(Core, Info, << (restore ? "Restored " : "Copied ") << (admin ? "protected settings" : "settings") <<
+                (restore ? " from backup file" : " to backup file"));
         }
     }
 
