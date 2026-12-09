@@ -5,6 +5,7 @@
 #include "FontFlow.h"
 #include "TableOutput.h"
 #include "WorkflowBase.h"
+#include <winget/Filesystem.h>
 #include <winget/Fonts.h>
 #include <AppInstallerRuntime.h>
 using namespace AppInstaller::Utility;
@@ -239,7 +240,8 @@ namespace AppInstaller::CLI::Workflow
                 const std::vector<Manifest::NestedInstallerFile>& nestedInstallerFiles = context.Get<Execution::Data::Installer>()->NestedInstallerFiles;
                 for (const auto& nestedInstallerFile : nestedInstallerFiles)
                 {
-                    fontContext.AddPackageFile(installerPath / ConvertToUTF16(nestedInstallerFile.RelativeFilePath));
+                    std::filesystem::path nestedInstallerPath = installerPath / nestedInstallerFile.RelativeFilePath.get();
+                    fontContext.AddPackageFile(nestedInstallerPath);
                 }
             }
             else
