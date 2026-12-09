@@ -8,6 +8,7 @@
 #include <winget/Hash.h>
 #include <winget/JsonUtil.h>
 #include <Commands/DownloadCommand.h>
+#include <Workflows/DownloadFlow.h>
 
 using namespace TestCommon;
 using namespace AppInstaller::CLI;
@@ -307,6 +308,46 @@ TEST_CASE("MSStoreDownloadFlow_Success", "[MSStoreDownloadFlow][workflow]")
     REQUIRE_FALSE(std::filesystem::exists(tempDirectory.GetPath() / L"TestCategoryIdEnglish.IoT_1.0.0.0_IoT_Arm.appx"));
     REQUIRE_FALSE(std::filesystem::exists(tempDirectory.GetPath() / L"TestCategoryIdEnglish.Xbox_1.0.0.0_Xbox_Arm.appx"));
     REQUIRE_FALSE(std::filesystem::exists(tempDirectory.GetPath() / L"TestCategoryIdEnglish.Data_1.0.0.0_Desktop_Arm.cab"));
+}
+
+TEST_CASE("MSStoreDownloadFlow_RejectsInvalidDownloadedHash", "[MSStoreDownloadFlow][workflow]")
+{
+    TestCommon::TempDirectory tempDirectory("TestDownloadDirectory", false);
+    std::ostringstream downloadOutput;
+    TestContext context{ downloadOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+
+    auto hashSize = GENERATE(0, 31, 33);
+    context.Override({ Workflow::DownloadInstallerFile, [hashSize](TestContext& subContext)
+    {
+        const auto& expectedHash = subContext.Get<Data::Installer>()->Sha256;
+        auto actualHash = expectedHash;
+        actualHash.resize(hashSize);
+        subContext.Add<Data::DownloadHashInfo>({ expectedHash, AppInstaller::Utility::DownloadResult{ actualHash } });
+    } });
+
+    TestHook::SetDisplayCatalogHttpPipelineStage_Override displayCatalogOverride(GetTestRestRequestHandler(web::http::status_codes::OK, TestDisplayCatalogResponse));
+    TestHook::SetSfsClientAppContents_Override sfsClientOverride({ &GetSfsAppContentsOverrideFunction });
+    context.Args.AddArg(Execution::Args::Type::Manifest, TestDataFile("DownloadFlowTest_MSStore.yaml").GetPath().u8string());
+    context.Args.AddArg(Execution::Args::Type::DownloadDirectory, tempDirectory);
+    context.Args.AddArg(Execution::Args::Type::Locale, "en-US"sv);
+    context.Args.AddArg(Execution::Args::Type::SkipDependencies);
+    context.Args.AddArg(Execution::Args::Type::SkipMicrosoftStorePackageLicense);
+
+    DownloadCommand download({});
+    HRESULT result = S_OK;
+    try
+    {
+        download.Execute(context);
+    }
+    catch (const wil::ResultException& exception)
+    {
+        result = exception.GetErrorCode();
+    }
+
+    INFO(downloadOutput.str());
+    REQUIRE(result == APPINSTALLER_CLI_ERROR_INSTALLER_HASH_MISMATCH);
+    REQUIRE_FALSE(std::filesystem::exists(tempDirectory.GetPath() / L"TestCategoryIdEnglish_1.0.0.0_Desktop_X64.appx"));
 }
 
 TEST_CASE("MSStoreDownloadFlow_Success_SkipDependencies", "[MSStoreDownloadFlow][workflow]")
