@@ -90,6 +90,8 @@ namespace AppInstaller::CLI::Portable
 
         bool ARPEntryExists() { return m_portableARPEntry.Exists(); };
 
+        void MoveARPEntryFromLegacyView() { m_portableARPEntry.MoveFromLegacyView(); };
+
         std::string GetOutputMessage()
         {
             return m_stream.str();
