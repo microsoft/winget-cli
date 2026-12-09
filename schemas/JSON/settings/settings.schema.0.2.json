@@ -400,6 +400,15 @@
             "zh-CN",
             "zh-TW"
           ]
+        },
+        "encoding": {
+          "description": "Encoding of human-readable output",
+          "type": "string",
+          "enum": [
+            "console",
+            "utf8"
+          ],
+          "default": "console"
         }
       }
     }

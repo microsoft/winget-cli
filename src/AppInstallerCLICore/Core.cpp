@@ -5,6 +5,7 @@
 #include "Commands/CompleteCommand.h"
 #include "Commands/RootCommand.h"
 #include "ExecutionContext.h"
+#include "ChannelStreams.h"
 #include "Workflows/WorkflowBase.h"
 #include <winget/AdminSettings.h>
 #include <winget/UserSettings.h>
@@ -29,30 +30,6 @@ namespace AppInstaller::CLI
 {
     namespace
     {
-        // RAII class to restore the console output codepage.
-        struct ConsoleOutputCPRestore
-        {
-            ConsoleOutputCPRestore(UINT cpToChangeTo)
-            {
-                m_previousCP = GetConsoleOutputCP();
-                LOG_LAST_ERROR_IF(!SetConsoleOutputCP(cpToChangeTo));
-            }
-
-            ~ConsoleOutputCPRestore()
-            {
-                SetConsoleOutputCP(m_previousCP);
-            }
-
-            ConsoleOutputCPRestore(const ConsoleOutputCPRestore&) = delete;
-            ConsoleOutputCPRestore& operator=(const ConsoleOutputCPRestore&) = delete;
-
-            ConsoleOutputCPRestore(ConsoleOutputCPRestore&&) = delete;
-            ConsoleOutputCPRestore& operator=(ConsoleOutputCPRestore&&) = delete;
-
-        private:
-            UINT m_previousCP = 0;
-        };
-
         void __CRTDECL abort_signal_handler(int)
         {
 #ifndef AICLI_DISABLE_TEST_HOOKS
@@ -210,8 +187,9 @@ namespace AppInstaller::CLI
             AICLI_LOG(CLI, Info, << "Applied output locale override from settings: " << outputLocaleOverride);
         }
 
-        // Set output to UTF8
-        ConsoleOutputCPRestore utf8CP(CP_UTF8);
+        // The reporter owns the console code page and the conversion of human readable output, so
+        // that every factor that decides the output encoding is considered in one place.
+        context.Reporter.InitializeOutputEncoding();
 
         Logging::Telemetry().SetCaller("winget-cli");
         // Defer the raw command-line log until proxy arguments have been parsed.

@@ -796,6 +796,16 @@ namespace AppInstaller::CLI
             }
         }
 
+        if (execArgs.Contains(Execution::Args::Type::OutputEncoding))
+        {
+            if (!Settings::TryParseOutputEncoding(execArgs.GetArg(Execution::Args::Type::OutputEncoding)))
+            {
+                throw CommandException(Resource::String::InvalidArgumentValueError(
+                    Argument::ForType(Execution::Args::Type::OutputEncoding).Name(),
+                    "console, utf8"_liv));
+            }
+        }
+
         if (execArgs.Contains(Execution::Args::Type::InstallScope))
         {
             if (Manifest::ConvertToScopeEnum(execArgs.GetArg(Execution::Args::Type::InstallScope)) == Manifest::ScopeEnum::Unknown)
