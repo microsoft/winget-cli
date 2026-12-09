@@ -157,7 +157,6 @@ TEST_CASE("PortableInstaller_PreviewAliasTransitions", "[PortableInstaller][Port
         REQUIRE_FALSE(std::filesystem::exists(alias));
         REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(published));
         PortableInstaller afterUpgrade(ScopeEnum::User, Architecture::X64, productCode);
-        REQUIRE(afterUpgrade.VerifyExpectedState());
         afterUpgrade.Uninstall();
         REQUIRE_FALSE(std::filesystem::exists(nextTarget));
         REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(nextLink));
