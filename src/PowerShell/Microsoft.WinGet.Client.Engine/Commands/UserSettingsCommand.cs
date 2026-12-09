@@ -48,7 +48,7 @@ namespace Microsoft.WinGet.Client.Engine.Commands
             // Here would be "The specified method is not supported."
             if (winGetSettingsFilePath == null || (admin && winGetAdminSettingsFilePath == null))
             {
-                var wingetCliWrapper = new WingetCLIWrapper(WingetCLIWrapper.WinGetFullPath);
+                var wingetCliWrapper = new WingetCLIWrapper();
                 var settingsResult = wingetCliWrapper.RunCommand(this, new WinGetCLICommandBuilder("settings").AppendSubCommand("export"));
                 settingsResult.VerifyExitCode();
 
