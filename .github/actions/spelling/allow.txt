@@ -424,8 +424,6 @@ valijson
 vcpkg
 vcvars
 vcxitems
-VERSI
-VERSIE
 VERYSILENT
 VFT
 visualstudio
@@ -435,7 +433,6 @@ wapproj
 wcsicmp
 webpage
 websites
-WERSJA
 WHOLECHAIN
 wil
 wincrypt
