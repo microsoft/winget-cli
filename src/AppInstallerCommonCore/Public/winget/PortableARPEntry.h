@@ -48,12 +48,16 @@ namespace AppInstaller::Registry::Portable
         std::string GetProductCode() { return m_productCode; };
 
     private:
+        void MoveFromLegacyView();
+
         bool m_exists = false;
         std::string m_productCode;
         Key m_key;
         HKEY m_root;
         std::wstring m_subKey;
         DWORD m_samDesired;
+        // Set while the entry is still where earlier versions put it.
+        std::wstring m_legacySubKey;
         Manifest::ScopeEnum m_scope;
         Utility::Architecture m_arch;
     };
