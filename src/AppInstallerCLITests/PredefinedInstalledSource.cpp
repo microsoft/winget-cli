@@ -320,7 +320,7 @@ TEST_CASE("ARPHelper_PopulateIndexFromKey_InvalidMsiProductCode", "[arphelper][l
         "package.msi",
         "C:/Packages/package.msi",
         "//server/share/package.msi",
-        "{GECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}",
+        "{BUILDING-8D0E-4AE4-8FA0-745BAA835C35}",
         "FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35",
         "{FECAFEB58D0E4AE48FA0745BAA835C35}",
         "{FECAFEB5_8D0E-4AE4-8FA0-745BAA835C35}",
