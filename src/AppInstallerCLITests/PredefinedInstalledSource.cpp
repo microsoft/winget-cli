@@ -115,7 +115,7 @@ void VerifyMetadataString(const SQLiteIndex::MetadataResult& metadata, PackageVe
     }
 }
 
-void VerifyEntryAgainstIndex(const SQLiteIndex& index, SQLiteIndex::IdType manifestId, const ARPEntry& entry)
+void VerifyEntryAgainstIndex(const SQLiteIndex& index, SQLiteIndex::IdType manifestId, const ARPEntry& entry, std::optional<InstallerTypeEnum> installedType = {})
 {
     REQUIRE(index.GetPropertyByPrimaryId(manifestId, PackageVersionProperty::Name) == entry.DisplayName);
     REQUIRE(index.GetPropertyByPrimaryId(manifestId, PackageVersionProperty::Version) == entry.DisplayVersion);
@@ -127,7 +127,7 @@ void VerifyEntryAgainstIndex(const SQLiteIndex& index, SQLiteIndex::IdType manif
 
     auto metadata = index.GetMetadataByManifestId(manifestId);
 
-    VerifyInstalledType(metadata, entry.WindowsInstaller.value_or(false) ? InstallerTypeEnum::Msi : InstallerTypeEnum::Exe);
+    VerifyInstalledType(metadata, installedType.value_or(entry.WindowsInstaller.value_or(false) ? InstallerTypeEnum::Msi : InstallerTypeEnum::Exe));
     VerifyTestScope(metadata);
     VerifyMetadataString(metadata, PackageVersionMetadata::Publisher, entry.Publisher);
     VerifyMetadataString(metadata, PackageVersionMetadata::InstalledLocation, entry.InstallLocation);
@@ -289,7 +289,10 @@ TEST_CASE("ARPHelper_PopulateIndexFromKey_Single", "[arphelper][list]")
     ARPHelper helper;
 
     // Create a single ARP entry under the root
-    ARPEntry entry("SingleEntry");
+    ARPEntry entry(GENERATE(
+        "{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}",
+        "{fecafeb5-8d0e-4ae4-8fa0-745baa835c35}",
+        "{FeCaFeB5-8d0E-4aE4-8fA0-745bAa835c35}"));
 
     entry.DisplayName = "Test Name";
     entry.DisplayVersion = "1.2";
@@ -297,7 +300,7 @@ TEST_CASE("ARPHelper_PopulateIndexFromKey_Single", "[arphelper][list]")
     entry.InstallLocation = "TestLocation";
     entry.UninstallString = "Test Uninstall";
     entry.QuietUninstallString = "Test Quiet Uninstall";
-    entry.WindowsInstaller = true;
+    entry.WindowsInstaller = GENERATE(false, true);
 
     AddARPEntryToKey(root.get(), helper, entry);
 
@@ -308,6 +311,54 @@ TEST_CASE("ARPHelper_PopulateIndexFromKey_Single", "[arphelper][list]")
 
     REQUIRE(result.Matches.size() == 1);
     VerifyEntryAgainstIndex(index, result.Matches[0].first, entry);
+}
+
+TEST_CASE("ARPHelper_PopulateIndexFromKey_InvalidMsiProductCode", "[arphelper][list]")
+{
+    const auto productCode = GENERATE(
+        "SingleEntry",
+        "package.msi",
+        "C:/Packages/package.msi",
+        "//server/share/package.msi",
+        "{GECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}",
+        "FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35",
+        "{FECAFEB58D0E4AE48FA0745BAA835C35}",
+        "{FECAFEB5_8D0E-4AE4-8FA0-745BAA835C35}",
+        "{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35",
+        "{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}.msi",
+        "{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35} /quiet");
+    const bool windowsInstaller = GENERATE(false, true);
+    CAPTURE(productCode, windowsInstaller);
+
+    auto root = RegCreateVolatileTestRoot();
+    Registry::Key key(root.get());
+    ARPHelper helper;
+
+    ARPEntry entry(productCode, "Test Name", "1.2");
+    entry.WindowsInstaller = windowsInstaller;
+    entry.UninstallString = "Test Uninstall";
+    entry.QuietUninstallString = "Test Quiet Uninstall";
+    AddARPEntryToKey(root.get(), helper, entry);
+
+    ARPEntry validEntry("{01234567-89AB-CDEF-0123-456789ABCDEF}", "Valid MSI", "1.0");
+    validEntry.WindowsInstaller = true;
+    AddARPEntryToKey(root.get(), helper, validEntry);
+
+    auto index = CreateMemoryIndex();
+    helper.PopulateIndexFromKey(index, key, s_TestScope, "TestArchitecture");
+
+    REQUIRE(index.Search({}).Matches.size() == 2);
+
+    SearchRequest request;
+    request.Query = RequestMatch(MatchType::Exact, validEntry.EntryName);
+    auto result = index.Search(request);
+    REQUIRE(result.Matches.size() == 1);
+    VerifyEntryAgainstIndex(index, result.Matches[0].first, validEntry);
+
+    request.Query = RequestMatch(MatchType::Exact, entry.EntryName);
+    result = index.Search(request);
+    REQUIRE(result.Matches.size() == 1);
+    VerifyEntryAgainstIndex(index, result.Matches[0].first, entry, InstallerTypeEnum::Exe);
 }
 
 TEST_CASE("ARPHelper_PopulateIndexFromKey_SingleValid", "[arphelper][list]")
@@ -353,7 +404,7 @@ TEST_CASE("ARPHelper_PopulateIndexFromKey_Two", "[arphelper][list]")
 
     ARPHelper helper;
 
-    ARPEntry entry1("FirstEntry");
+    ARPEntry entry1("{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}");
     entry1.DisplayName = "Test Name";
     entry1.DisplayVersion = "1.2";
     entry1.Publisher = "Test Publisher";

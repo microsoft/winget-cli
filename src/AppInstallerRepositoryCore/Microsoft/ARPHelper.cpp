@@ -465,11 +465,14 @@ namespace AppInstaller::Repository::Microsoft
                     //manifest.Id = normalizedName.Publisher() + '.' + normalizedName.Name();
                 }
 
-                // Pick up WindowsInstaller to determine if this is an MSI install.
+                // MSI installs require both WindowsInstaller and a valid product code GUID.
                 // TODO: Could also determine Inno (and maybe other types) through detecting other keys here.
                 auto installedType = Manifest::InstallerTypeEnum::Exe;
 
-                if (GetBoolValue(arpKey, WindowsInstaller))
+                bool isWindowsInstaller = GetBoolValue(arpKey, WindowsInstaller);
+                GUID productCodeGuid;
+                if (isWindowsInstaller && productCode.size() == 38 &&
+                    SUCCEEDED(IIDFromString(Utility::ConvertToUTF16(productCode).c_str(), &productCodeGuid)))
                 {
                     installedType = Manifest::InstallerTypeEnum::Msi;
 
@@ -479,6 +482,10 @@ namespace AppInstaller::Repository::Microsoft
                     {
                         manifest.Installers[0].AppsAndFeaturesEntries[0].UpgradeCode = upgradeCodeItr->second;
                     }
+                }
+                else if (isWindowsInstaller)
+                {
+                    AICLI_LOG(Repo, Warning, << "Treating WindowsInstaller entry `" << productCode << "` as EXE because its product code is not a valid GUID");
                 }
 
                 // TODO: If we want to keep the constructed manifest around to allow for `show` type commands
