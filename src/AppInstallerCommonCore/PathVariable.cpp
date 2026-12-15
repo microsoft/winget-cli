@@ -3,11 +3,29 @@
 #include "pch.h"
 #include "winget/PathVariable.h"
 #include <winget/Filesystem.h>
+#include <functional>
 
 using namespace AppInstaller::Utility;
 
 namespace AppInstaller::Registry::Environment
 {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static Registry::Key s_UserPathKey_TestHook_Override;
+    static Registry::Key s_MachinePathKey_TestHook_Override;
+    static std::function<void()> s_NotifyPathChange_TestHook_Override;
+
+    void TestHook_SetPathVariable_Override(
+        const Registry::Key& userKey, const Registry::Key& machineKey, std::function<void()> notifyChange)
+    {
+        const bool resetting = !userKey && !machineKey && !notifyChange;
+        THROW_HR_IF(E_INVALIDARG, !resetting && (!userKey || !machineKey || !notifyChange));
+        THROW_HR_IF(E_UNEXPECTED, !resetting && s_NotifyPathChange_TestHook_Override);
+        s_UserPathKey_TestHook_Override = userKey;
+        s_MachinePathKey_TestHook_Override = machineKey;
+        s_NotifyPathChange_TestHook_Override = std::move(notifyChange);
+    }
+#endif
+
     namespace
     {
         constexpr std::wstring_view s_PathName = L"Path";
@@ -16,7 +34,7 @@ namespace AppInstaller::Registry::Environment
 
         void EnsurePathValueEndsWithSemicolon(std::string& value)
         {
-            if (value.back() != ';')
+            if (!value.empty() && value.back() != ';')
             {
                 value += ';';
             }
@@ -40,6 +58,13 @@ namespace AppInstaller::Registry::Environment
 
     PathVariable::PathVariable(Manifest::ScopeEnum scope, bool readOnly) : m_scope(scope), m_readOnly(readOnly)
     {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_NotifyPathChange_TestHook_Override)
+        {
+            m_key = m_scope == Manifest::ScopeEnum::Machine ? s_MachinePathKey_TestHook_Override : s_UserPathKey_TestHook_Override;
+            return;
+        }
+#endif
         if (m_readOnly)
         {
             if (m_scope == Manifest::ScopeEnum::Machine)
@@ -80,19 +105,40 @@ namespace AppInstaller::Registry::Environment
     {
         THROW_HR_IF(E_ACCESSDENIED, m_readOnly);
 
-        if (Contains(target))
+        std::string targetString = Normalize(target.u8string());
+        if (!targetString.empty() && targetString.back() == ';')
         {
-            std::string targetString = Normalize(target.u8string());
-            std::string pathValue = GetPathValue();
-            FindAndReplace(pathValue, targetString, "");
-            FindAndReplace(pathValue, ";;", ";");
-            SetPathValue(pathValue);
-            return true;
+            targetString.pop_back();
         }
-        else
+        THROW_HR_IF(E_INVALIDARG, targetString.empty() || targetString.find(';') != std::string::npos);
+
+        const auto pathValue = GetPathValue();
+        std::string remaining;
+        bool removed = false;
+        size_t start = 0;
+        while (start < pathValue.size())
         {
-            return false;
+            const auto end = pathValue.find(';', start);
+            const auto length = (end == std::string::npos ? pathValue.size() : end) - start;
+            if (pathValue.compare(start, length, targetString) == 0)
+            {
+                removed = true;
+            }
+            else
+            {
+                remaining.append(pathValue, start, length + (end == std::string::npos ? 0 : 1));
+            }
+            if (end == std::string::npos)
+            {
+                break;
+            }
+            start = end + 1;
         }
+        if (removed)
+        {
+            SetPathValue(remaining);
+        }
+        return removed;
     }
 
     bool PathVariable::Append(const std::filesystem::path& target)
@@ -121,6 +167,13 @@ namespace AppInstaller::Registry::Environment
 
         std::wstring pathName = std::wstring{ s_PathName };
         m_key.SetValue(pathName, ConvertToUTF16(value), REG_EXPAND_SZ);
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_NotifyPathChange_TestHook_Override)
+        {
+            s_NotifyPathChange_TestHook_Override();
+            return;
+        }
+#endif
         SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)TEXT("Environment"));
 
     }

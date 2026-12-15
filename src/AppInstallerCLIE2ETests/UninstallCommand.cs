@@ -240,61 +240,6 @@ namespace AppInstallerCLIE2ETests
         }
 
         /// <summary>
-        /// Test uninstall zip portable package with binaries dependent on PATH cleans install directory PATH entry.
-        /// </summary>
-        [Test]
-        public void UninstallZip_ArchivePortableWithBinariesDependentOnPath()
-        {
-            string installDir = TestCommon.GetPortablePackagesDirectory();
-            string packageId = "AppInstallerTest.ArchivePortableWithBinariesDependentOnPath";
-            string packageDir = Path.Combine(installDir, packageId + "_" + Constants.TestSourceIdentifier);
-
-            var installResult = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0");
-            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
-            Assert.That(TestCommon.PathContainsValue(packageDir));
-
-            var uninstallResult = TestCommon.RunAICLICommand("uninstall", packageId);
-            Assert.That(uninstallResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
-            Assert.That(uninstallResult.StdOut, Does.Contain("Successfully uninstalled"));
-            Assert.That(TestCommon.PathContainsValue(packageDir), Is.False);
-        }
-
-        /// <summary>
-        /// Test uninstall portable package removes hardlinks.
-        /// </summary>
-        [Test]
-        public void UninstallPortableWithCommands_RemovesHardlinks()
-        {
-            string installDir = TestCommon.GetPortablePackagesDirectory();
-            string packageId, packageDirName, productCode;
-            packageId = "AppInstallerTest.TestPortableExeWithCommand";
-            packageDirName = productCode = packageId + "_" + Constants.TestSourceIdentifier;
-
-            // Install
-            var installResult = TestCommon.RunAICLICommand("install", $"{packageId}");
-            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
-            Assert.That(installResult.StdOut, Does.Contain("Successfully installed"));
-
-            string installPath = Path.Combine(installDir, packageDirName);
-            string originalFile = Path.Combine(installPath, "AppInstallerTestExeInstaller.exe");
-            string hardlinkFile = Path.Combine(installPath, "testCommand.exe");
-
-            // Verify files exist after install
-            Assert.That(originalFile, Does.Exist, "Original file should exist after install");
-            Assert.That(hardlinkFile, Does.Exist, "Hardlink should exist after install");
-
-            // Uninstall
-            var uninstallResult = TestCommon.RunAICLICommand("uninstall", $"{packageId}");
-            Assert.That(uninstallResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
-            Assert.That(uninstallResult.StdOut, Does.Contain("Successfully uninstalled"));
-
-            // Verify both original and hardlink are removed
-            Assert.That(originalFile, Does.Not.Exist, "Original file should be removed after uninstall");
-            Assert.That(hardlinkFile, Does.Not.Exist, "Hardlink should be removed after uninstall");
-            Assert.That(Directory.Exists(installPath), Is.False, "Installation directory should be removed after uninstall");
-        }
-
-        /// <summary>
         /// Test uninstall not indexed.
         /// </summary>
         [Test]

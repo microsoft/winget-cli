@@ -75,7 +75,12 @@ namespace AppInstaller::CLI::Portable
         void CommitToARPEntry(PortableValueName valueName, T value)
         {
             m_portableARPEntry.SetValue(valueName, value);
+            m_hasRegistrationWrites = true;
         }
+
+        bool HasRegistrationWrites() const { return m_hasRegistrationWrites; }
+
+        bool PrepareForARPEntryRecovery() { return m_portableARPEntry.PrepareForRecovery(); }
 
         std::filesystem::path GetPortableIndexFileName()
         {
@@ -104,6 +109,7 @@ namespace AppInstaller::CLI::Portable
     private:
         Workflow::OperationType m_operation;
         PortableARPEntry m_portableARPEntry;
+        bool m_hasRegistrationWrites = false;
         std::vector<AppInstaller::Portable::PortableFileEntry> m_desiredEntries;
         std::vector<AppInstaller::Portable::PortableFileEntry> m_expectedEntries;
         // Rollback includes validated targets whose installation was attempted.
@@ -129,6 +135,6 @@ namespace AppInstaller::CLI::Portable
         void RemoveInstallDirectory();
 
         void AddToPathVariable(std::filesystem::path value);
-        void RemoveFromPathVariable(std::filesystem::path value, bool onlyIfEmpty);
+        void RemoveFromPathVariable(std::filesystem::path value);
     };
 }

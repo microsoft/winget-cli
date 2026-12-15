@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
 #include <AppInstallerRuntime.h>
 #include <Resources.h>
 #include <winget/PathVariable.h>
@@ -7,6 +8,48 @@
 
 using namespace AppInstaller::Manifest;
 using namespace AppInstaller::Registry::Environment;
+
+TEST_CASE("PathVariable_RemoveCompleteEntries", "[pathVariable][PortableAliasRegression]")
+{
+    size_t notifications = 0;
+    TestHook::SetPathVariable_Override pathOverride([&]() { ++notifications; });
+    const auto scope = GENERATE(ScopeEnum::User, ScopeEnum::Machine);
+    const auto testCase = GENERATE(0u, 1u, 2u, 3u, 4u, 5u);
+    const std::pair<std::string, std::string> cases[] = {
+        { "C:\\Tools\\Links-backup;C:\\Tools\\Links\\child;C:\\Other;", "C:\\Tools\\Links-backup;C:\\Tools\\Links\\child;C:\\Other;" },
+        { "C:\\Tools\\Links;C:\\Tools\\Links-backup;C:\\Tools\\Links\\child;C:\\Other;", "C:\\Tools\\Links-backup;C:\\Tools\\Links\\child;C:\\Other;" },
+        { "C:\\Other;C:\\Tools\\Links;C:\\Tools\\Links-backup;C:\\Tools\\Links", "C:\\Other;C:\\Tools\\Links-backup;" },
+        { "C:\\Tools\\Links;;C:\\Other;;C:\\Tools\\Links-backup;", ";C:\\Other;;C:\\Tools\\Links-backup;" },
+        { "C:\\Tools\\Links", "" },
+        { "", "" },
+    };
+    const auto& [original, remaining] = cases[testCase];
+    const bool trailingSemicolon = GENERATE(false, true);
+    CAPTURE(scope, original, trailingSemicolon);
+    pathOverride.SetPathValue(scope, AppInstaller::Utility::ConvertToUTF16(original));
+    const auto otherScope = scope == ScopeEnum::Machine ? ScopeEnum::User : ScopeEnum::Machine;
+    const auto otherPath = PathVariable(otherScope, true).GetPathValue();
+    auto pathVariable = PathVariable(scope);
+    const std::filesystem::path target = trailingSemicolon ? L"C:\\Tools\\Links;" : L"C:\\Tools\\Links";
+
+    const bool hasTarget = original != remaining;
+    REQUIRE(pathVariable.Remove(target) == hasTarget);
+    REQUIRE(pathVariable.GetPathValue() == remaining);
+    REQUIRE_FALSE(pathVariable.Remove(target));
+    REQUIRE(notifications == (hasTarget ? 1 : 0));
+    REQUIRE(PathVariable(otherScope, true).GetPathValue() == otherPath);
+    REQUIRE_THROWS_HR(pathVariable.Remove({}), E_INVALIDARG);
+    REQUIRE_THROWS_HR(pathVariable.Remove(L"C:\\One;C:\\Two"), E_INVALIDARG);
+    REQUIRE(pathVariable.GetPathValue() == remaining);
+    REQUIRE(notifications == (hasTarget ? 1 : 0));
+    if (remaining.empty())
+    {
+        REQUIRE(pathVariable.Append(L"C:\\Replacement"));
+        REQUIRE(pathVariable.GetPathValue() == "C:\\Replacement;");
+        REQUIRE(notifications == (hasTarget ? 2 : 1));
+        REQUIRE(PathVariable(otherScope, true).GetPathValue() == otherPath);
+    }
+}
 
 TEST_CASE("PathVariable_EnforceReadOnly", "[pathVariable]")
 {
