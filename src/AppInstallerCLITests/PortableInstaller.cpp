@@ -3,14 +3,18 @@
 #include "pch.h"
 #include "TestCommon.h"
 #include "TestHooks.h"
+#include "WorkflowCommon.h"
 #include <AppInstallerErrors.h>
+#include <AppInstallerStrings.h>
 #include <PortableInstaller.h>
 #include <Public/AppInstallerArchitecture.h>
 #include <winget/Filesystem.h>
 #include <winget/Manifest.h>
+#include <winget/ManifestYamlParser.h>
 #include <winget/PathVariable.h>
 #include <winget/PortableARPEntry.h>
 #include <winget/SQLiteStorageBase.h>
+#include <Workflows/PortableFlow.h>
 #include <Microsoft/Schema/IPortableIndex.h>
 #include <winget/PortableIndex.h>
 
@@ -555,4 +559,233 @@ TEST_CASE("PortableInstaller_UnicodeSymlinkPath", "[PortableInstaller]")
     REQUIRE_FALSE(std::filesystem::exists(portableInstaller2.PortableTargetFullPath));
     REQUIRE_FALSE(AppInstaller::Filesystem::SymlinkExists(portableInstaller2.PortableSymlinkFullPath));
     REQUIRE_FALSE(std::filesystem::exists(portableInstaller2.InstallLocation));
+}
+
+namespace
+{
+    using RegistryKey = AppInstaller::Registry::Key;
+    using RegistryValue = AppInstaller::Registry::Value;
+
+    constexpr std::wstring_view s_UninstallPath = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\";
+
+    // Puts the portable ARP entries under a scratch key in HKCU for each registry view, so that machine scope runs without elevation.
+    struct PortableARPRegistryOverride
+    {
+        PortableARPRegistryOverride()
+        {
+            // ARP entries are not volatile, so neither can the scratch keys be.
+            RegistryKey::DeleteTree(HKEY_CURRENT_USER, s_RootPath);
+            Root64 = RegistryKey::Create(HKEY_CURRENT_USER, s_RootPath + L"\\64");
+            Root32 = RegistryKey::Create(HKEY_CURRENT_USER, s_RootPath + L"\\32");
+            TestHook_SetPortableARPRoot_Override([this](ScopeEnum, REGSAM view) -> HKEY { return Root(view); });
+        }
+
+        ~PortableARPRegistryOverride()
+        {
+            TestHook_SetPortableARPRoot_Override({});
+            Root64 = RegistryKey{};
+            Root32 = RegistryKey{};
+            RegistryKey::DeleteTree(HKEY_CURRENT_USER, s_RootPath);
+        }
+
+        HKEY Root(REGSAM view) const
+        {
+            return view == KEY_WOW64_32KEY ? static_cast<HKEY>(Root32) : static_cast<HKEY>(Root64);
+        }
+
+        RegistryKey Open(REGSAM view, const std::string& productCode) const
+        {
+            return RegistryKey::OpenIfExists(Root(view), std::wstring{ s_UninstallPath } + ConvertToUTF16(productCode), 0, KEY_ALL_ACCESS);
+        }
+
+        bool Exists(REGSAM view, const std::string& productCode) const
+        {
+            return static_cast<bool>(Open(view, productCode));
+        }
+
+        RegistryKey CreateEntry(REGSAM view, const std::string& productCode, const std::wstring& packageIdentifier) const
+        {
+            RegistryKey key = RegistryKey::Create(Root(view), std::wstring{ s_UninstallPath } + ConvertToUTF16(productCode));
+            key.SetValue(std::wstring{ AppInstaller::Registry::Portable::ToString(PortableValueName::WinGetPackageIdentifier) }, packageIdentifier, REG_SZ);
+            key.SetValue(std::wstring{ AppInstaller::Registry::Portable::ToString(PortableValueName::WinGetSourceIdentifier) }, L"*DefaultSource", REG_SZ);
+            key.SetValue(std::wstring{ AppInstaller::Registry::Portable::ToString(PortableValueName::InstallLocation) }, L"C:\\Portable\\" + packageIdentifier, REG_SZ);
+            return key;
+        }
+
+        RegistryKey Root64;
+        RegistryKey Root32;
+
+    private:
+        static inline const std::wstring s_RootPath = L"WinGetPortableARPEntryTests";
+    };
+
+    std::string GetString(const RegistryKey& key, PortableValueName valueName)
+    {
+        auto value = key[std::wstring{ AppInstaller::Registry::Portable::ToString(valueName) }];
+        REQUIRE(value.has_value());
+        return value->GetValue<RegistryValue::Type::String>();
+    }
+
+    std::string GetString(const PortableARPEntry& entry, PortableValueName valueName)
+    {
+        auto value = entry[valueName];
+        REQUIRE(value.has_value());
+        return value->GetValue<RegistryValue::Type::String>();
+    }
+}
+
+TEST_CASE("PortableARPEntry_RegistryView", "[PortableInstaller]")
+{
+    const ScopeEnum scope = GENERATE(ScopeEnum::User, ScopeEnum::Machine);
+    const Architecture arch = GENERATE(Architecture::X64, Architecture::Arm64, Architecture::X86, Architecture::Neutral);
+    CAPTURE(scope, arch);
+    const bool is64BitView = scope == ScopeEnum::User || arch == Architecture::X64 || arch == Architecture::Arm64;
+    const REGSAM expectedView = is64BitView ? KEY_WOW64_64KEY : KEY_WOW64_32KEY;
+    const REGSAM otherView = is64BitView ? KEY_WOW64_32KEY : KEY_WOW64_64KEY;
+    const std::string productCode = "PortableARPViewTest";
+    PortableARPRegistryOverride registry;
+
+    PortableARPEntry entry(scope, arch, productCode);
+    REQUIRE_FALSE(entry.Exists());
+    entry.SetValue(PortableValueName::WinGetPackageIdentifier, std::string_view{ "Test.Package" });
+
+    REQUIRE(GetString(registry.Open(expectedView, productCode), PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+    REQUIRE_FALSE(registry.Exists(otherView, productCode));
+
+    entry.Delete();
+    REQUIRE_FALSE(registry.Exists(expectedView, productCode));
+}
+
+TEST_CASE("PortableARPEntry_Arm64LegacyEntryMoved", "[PortableInstaller]")
+{
+    const bool explicitMove = GENERATE(false, true);
+    CAPTURE(explicitMove);
+    const std::string productCode = "PortableARPLegacyTest";
+    PortableARPRegistryOverride registry;
+    registry.CreateEntry(KEY_WOW64_32KEY, productCode, L"Test.Package");
+
+    PortableARPEntry entry(ScopeEnum::Machine, Architecture::Arm64, productCode);
+    REQUIRE(entry.Exists());
+    REQUIRE(GetString(entry, PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+    REQUIRE(registry.Exists(KEY_WOW64_32KEY, productCode));
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_64KEY, productCode));
+
+    if (explicitMove)
+    {
+        entry.MoveFromLegacyView();
+        REQUIRE_FALSE(registry.Exists(KEY_WOW64_32KEY, productCode));
+    }
+
+    entry.SetValue(PortableValueName::DisplayVersion, std::string_view{ "2.0" });
+
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_32KEY, productCode));
+    RegistryKey key = registry.Open(KEY_WOW64_64KEY, productCode);
+    REQUIRE(key);
+    REQUIRE(GetString(key, PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+    REQUIRE(GetString(key, PortableValueName::InstallLocation) == "C:\\Portable\\Test.Package");
+    REQUIRE(GetString(key, PortableValueName::DisplayVersion) == "2.0");
+    REQUIRE(GetString(entry, PortableValueName::DisplayVersion) == "2.0");
+
+    PortableARPEntry reopened(ScopeEnum::Machine, Architecture::Arm64, productCode);
+    REQUIRE(reopened.Exists());
+    REQUIRE(GetString(reopened, PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+    reopened.Delete();
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_64KEY, productCode));
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_32KEY, productCode));
+}
+
+TEST_CASE("PortableARPEntry_Arm64LegacyEntryDeletedInPlace", "[PortableInstaller]")
+{
+    const std::string productCode = "PortableARPLegacyDeleteTest";
+    PortableARPRegistryOverride registry;
+    registry.CreateEntry(KEY_WOW64_32KEY, productCode, L"Test.Package");
+
+    PortableARPEntry entry(ScopeEnum::Machine, Architecture::Arm64, productCode);
+    REQUIRE(entry.Exists());
+    entry.Delete();
+
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_32KEY, productCode));
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_64KEY, productCode));
+}
+
+TEST_CASE("PortableARPEntry_Arm64EntryInBothViews", "[PortableInstaller]")
+{
+    const std::string productCode = "PortableARPBothViewsTest";
+    PortableARPRegistryOverride registry;
+    registry.CreateEntry(KEY_WOW64_32KEY, productCode, L"X86.Package");
+    registry.CreateEntry(KEY_WOW64_64KEY, productCode, L"Arm64.Package");
+
+    PortableARPEntry entry(ScopeEnum::Machine, Architecture::Arm64, productCode);
+    REQUIRE(entry.Exists());
+    REQUIRE(GetString(entry, PortableValueName::WinGetPackageIdentifier) == "Arm64.Package");
+    entry.SetValue(PortableValueName::DisplayVersion, std::string_view{ "2.0" });
+
+    REQUIRE(GetString(registry.Open(KEY_WOW64_64KEY, productCode), PortableValueName::DisplayVersion) == "2.0");
+    RegistryKey x86Key = registry.Open(KEY_WOW64_32KEY, productCode);
+    REQUIRE(x86Key);
+    REQUIRE(GetString(x86Key, PortableValueName::WinGetPackageIdentifier) == "X86.Package");
+    REQUIRE_FALSE(x86Key[std::wstring{ AppInstaller::Registry::Portable::ToString(PortableValueName::DisplayVersion) }].has_value());
+}
+
+TEST_CASE("PortableARPEntry_Arm64LegacyEntryMoveFailureKeepsOldEntry", "[PortableInstaller]")
+{
+    const std::string productCode = "PortableARPLegacyFailureTest";
+    const std::wstring blockingSubKey = L"Blocking";
+    PortableARPRegistryOverride registry;
+    RegistryKey legacyKey = registry.CreateEntry(KEY_WOW64_32KEY, productCode, L"Test.Package");
+    // The old key can't be deleted while it has a subkey, so the move fails after the copy.
+    RegistryKey::Create(legacyKey, blockingSubKey);
+
+    {
+        PortableARPEntry entry(ScopeEnum::Machine, Architecture::Arm64, productCode);
+        REQUIRE_THROWS(entry.MoveFromLegacyView());
+    }
+
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_64KEY, productCode));
+    REQUIRE(GetString(registry.Open(KEY_WOW64_32KEY, productCode), PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+
+    RegistryKey::Delete(legacyKey, blockingSubKey, 0);
+    PortableARPEntry entry(ScopeEnum::Machine, Architecture::Arm64, productCode);
+    REQUIRE(entry.Exists());
+    entry.MoveFromLegacyView();
+
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_32KEY, productCode));
+    RegistryKey key = registry.Open(KEY_WOW64_64KEY, productCode);
+    REQUIRE(key);
+    REQUIRE(GetString(key, PortableValueName::WinGetPackageIdentifier) == "Test.Package");
+}
+
+TEST_CASE("PortableInstallFlow_Arm64LegacyEntryMoveFailureKeepsRegistration", "[PortableInstaller][workflow]")
+{
+    namespace Execution = AppInstaller::CLI::Execution;
+    PortableARPRegistryOverride registry;
+    TempDirectory targetDirectory("PortableArm64Legacy", false);
+
+    auto manifest = YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Portable.yaml"));
+    manifest.Id = "Portable.Arm64Legacy";
+    manifest.Installers.at(0).Arch = Architecture::Arm64;
+    const std::string productCode = MakeSuitablePathPart(manifest.Id + "_*DefaultSource");
+    RegistryKey legacyKey = registry.CreateEntry(KEY_WOW64_32KEY, productCode, L"Portable.Arm64Legacy");
+    // The old key can't be deleted while it has a subkey, so the move fails.
+    RegistryKey::Create(legacyKey, std::wstring{ L"Blocking" });
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    context.Args.AddArg(Execution::Args::Type::InstallLocation, targetDirectory);
+    context.Args.AddArg(Execution::Args::Type::InstallScope, std::string_view{ "machine" });
+    context.Add<Execution::Data::Installer>(manifest.Installers.at(0));
+    context.Add<Execution::Data::Manifest>(std::move(manifest));
+
+    // The move fails before PortableInstallImpl, so its rollback can't delete the registration.
+    REQUIRE_THROWS(context <<
+        InitializePortableInstaller <<
+        VerifyPackageAndSourceMatch <<
+        PortableInstallImpl);
+    INFO(output.str());
+
+    REQUIRE_FALSE(registry.Exists(KEY_WOW64_64KEY, productCode));
+    RegistryKey key = registry.Open(KEY_WOW64_32KEY, productCode);
+    REQUIRE(key);
+    REQUIRE(GetString(key, PortableValueName::WinGetPackageIdentifier) == "Portable.Arm64Legacy");
+    REQUIRE(GetString(key, PortableValueName::InstallLocation) == "C:\\Portable\\Portable.Arm64Legacy");
 }

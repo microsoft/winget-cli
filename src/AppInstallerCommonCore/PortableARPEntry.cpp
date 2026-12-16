@@ -4,6 +4,7 @@
 #include "winget/PortableARPEntry.h"
 #include "winget/Manifest.h"
 #include "AppInstallerLogging.h"
+#include <functional>
 
 using namespace AppInstaller::Utility;
 
@@ -11,6 +12,16 @@ using namespace AppInstaller::Utility;
 
 namespace AppInstaller::Registry::Portable
 {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    using GetPortableARPRootFunc = std::function<HKEY(Manifest::ScopeEnum, REGSAM)>;
+    static GetPortableARPRootFunc s_GetPortableARPRootOverride;
+
+    void TestHook_SetPortableARPRoot_Override(GetPortableARPRootFunc value)
+    {
+        s_GetPortableARPRootOverride = std::move(value);
+    }
+#endif
+
     namespace
     {
         constexpr std::wstring_view s_UninstallRegistry = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -30,6 +41,19 @@ namespace AppInstaller::Registry::Portable
         constexpr std::wstring_view s_WinGetSourceIdentifier = L"WinGetSourceIdentifier";
         constexpr std::wstring_view s_InstallDirectoryCreated = L"InstallDirectoryCreated";
         constexpr std::wstring_view s_InstallDirectoryAddedToPath = L"InstallDirectoryAddedToPath";
+
+        HKEY GetRoot(Manifest::ScopeEnum scope, REGSAM view)
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            if (s_GetPortableARPRootOverride)
+            {
+                return s_GetPortableARPRootOverride(scope, view);
+            }
+#else
+            UNREFERENCED_PARAMETER(view);
+#endif
+            return scope == Manifest::ScopeEnum::Machine ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
+        }
     }
 
     PortableARPEntry::PortableARPEntry(Manifest::ScopeEnum scope, Utility::Architecture arch, const std::string& productCode)
@@ -40,7 +64,6 @@ namespace AppInstaller::Registry::Portable
 
         if (m_scope == Manifest::ScopeEnum::Machine)
         {
-            m_root = HKEY_LOCAL_MACHINE;
             // A 64-bit package goes in the 64-bit view: ARPHelper reads that view as X64 or Arm64, and the 32-bit view as X86.
             if (m_arch == Utility::Architecture::X64 || m_arch == Utility::Architecture::Arm64)
             {
@@ -54,17 +77,17 @@ namespace AppInstaller::Registry::Portable
         else
         {
             // HKCU uninstall registry share the x64 registry view.
-            m_root = HKEY_CURRENT_USER;
             m_samDesired = KEY_WOW64_64KEY;
         }
 
+        m_root = GetRoot(m_scope, m_samDesired);
         m_subKey = std::wstring{ s_UninstallRegistry } + L"\\" + ConvertToUTF16(m_productCode);
         m_key = Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS | m_samDesired);
 
         if (m_key == NULL && m_scope == Manifest::ScopeEnum::Machine && m_arch == Utility::Architecture::Arm64)
         {
             // Earlier versions put the entry of an Arm64 package in the 32-bit view, where it is read back as X86.
-            m_key = Key::OpenIfExists(m_root, m_subKey, 0, KEY_ALL_ACCESS | KEY_WOW64_32KEY);
+            m_key = Key::OpenIfExists(GetRoot(m_scope, KEY_WOW64_32KEY), m_subKey, 0, KEY_ALL_ACCESS | KEY_WOW64_32KEY);
             m_inLegacyView = m_key != NULL;
         }
 
@@ -95,7 +118,7 @@ namespace AppInstaller::Registry::Portable
                 LOG_IF_WIN32_ERROR(RegDeleteKeyExW(m_root, m_subKey.c_str(), m_samDesired, 0));
             });
         THROW_IF_WIN32_ERROR(RegCopyTreeW(m_key, nullptr, key));
-        THROW_HR_IF(E_UNEXPECTED, !Key::Delete(m_root, m_subKey, KEY_WOW64_32KEY));
+        THROW_HR_IF(E_UNEXPECTED, !Key::Delete(GetRoot(m_scope, KEY_WOW64_32KEY), m_subKey, KEY_WOW64_32KEY));
         removeCopy.release();
 
         m_key = std::move(key);
@@ -154,7 +177,7 @@ namespace AppInstaller::Registry::Portable
     {
         if (m_inLegacyView)
         {
-            Registry::Key::Delete(m_root, m_subKey, KEY_WOW64_32KEY);
+            Registry::Key::Delete(GetRoot(m_scope, KEY_WOW64_32KEY), m_subKey, KEY_WOW64_32KEY);
         }
         else
         {
