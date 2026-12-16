@@ -36,17 +36,17 @@ TEST_CASE("PathVariable_RemoveCompleteEntries", "[pathVariable][PortableAliasReg
     REQUIRE(pathVariable.Remove(target) == hasTarget);
     REQUIRE(pathVariable.GetPathValue() == remaining);
     REQUIRE_FALSE(pathVariable.Remove(target));
-    REQUIRE(notifications == (hasTarget ? 1 : 0));
+    REQUIRE(notifications == static_cast<size_t>(hasTarget ? 1 : 0));
     REQUIRE(PathVariable(otherScope, true).GetPathValue() == otherPath);
     REQUIRE_THROWS_HR(pathVariable.Remove({}), E_INVALIDARG);
     REQUIRE_THROWS_HR(pathVariable.Remove(L"C:\\One;C:\\Two"), E_INVALIDARG);
     REQUIRE(pathVariable.GetPathValue() == remaining);
-    REQUIRE(notifications == (hasTarget ? 1 : 0));
+    REQUIRE(notifications == static_cast<size_t>(hasTarget ? 1 : 0));
     if (remaining.empty())
     {
         REQUIRE(pathVariable.Append(L"C:\\Replacement"));
         REQUIRE(pathVariable.GetPathValue() == "C:\\Replacement;");
-        REQUIRE(notifications == (hasTarget ? 2 : 1));
+        REQUIRE(notifications == static_cast<size_t>(hasTarget ? 2 : 1));
         REQUIRE(PathVariable(otherScope, true).GetPathValue() == otherPath);
     }
 }
