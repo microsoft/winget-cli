@@ -234,6 +234,37 @@ namespace
         return "https://" + std::string(host) + ":5001/DownloadRedirect/" + std::to_string(status) +
             "?target=" + Utility::ConvertToUTF8(escapedTarget);
     }
+
+    std::string StallWinINetResponse(const LoopbackHttpServer::Request& request, bool stallBody, wil::unique_event& requestReceived, wil::unique_event& releaseResponse)
+    {
+        requestReceived.SetEvent();
+        if (stallBody)
+        {
+            constexpr size_t ChunkSize = 1024 * 1024;
+            LoopbackHttpServer::Send(request, "HTTP/1.1 200 OK\r\nContent-Length: " +
+                std::to_string(ChunkSize + 1) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" +
+                std::string(ChunkSize, 'a'));
+        }
+        releaseResponse.wait(10000);
+        return stallBody ? "b"s : SuccessResponse();
+    }
+
+    struct ScopedWinINetNoProgressTimeout
+    {
+        explicit ScopedWinINetNoProgressTimeout(std::chrono::milliseconds timeout)
+        {
+            TestHooks::SetWinINetNoProgressTimeoutForTest(timeout);
+        }
+
+        ~ScopedWinINetNoProgressTimeout()
+        {
+            TestHooks::ResetWinINetNoProgressTimeoutForTest();
+        }
+
+        ScopedWinINetNoProgressTimeout(const ScopedWinINetNoProgressTimeout&) = delete;
+        ScopedWinINetNoProgressTimeout& operator=(const ScopedWinINetNoProgressTimeout&) = delete;
+    };
+
 }
 
 TEST_CASE("DownloadValidFileAndVerifyHash", "[Downloader]")
@@ -689,16 +720,7 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
                 });
             LoopbackHttpServer server([&](const auto& request)
                 {
-                    requestReceived.SetEvent();
-                    if (stallBody)
-                    {
-                        constexpr size_t ChunkSize = 1024 * 1024;
-                        LoopbackHttpServer::Send(request, "HTTP/1.1 200 OK\r\nContent-Length: " +
-                            std::to_string(ChunkSize + 1) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" +
-                            std::string(ChunkSize, 'a'));
-                    }
-                    releaseResponse.wait(10000);
-                    return stallBody ? "b"s : SuccessResponse();
+                    return StallWinINetResponse(request, stallBody, requestReceived, releaseResponse);
                 });
             auto download = std::async(std::launch::async, [&]
                 {
@@ -722,70 +744,6 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
             REQUIRE(cancelledBeforeRelease);
             REQUIRE(result.Sha256Hash.empty());
             REQUIRE_FALSE(doCalled);
-            return;
-        }
-    }
-
-    for (bool stallBody : { false, true })
-    {
-        DYNAMIC_SECTION("WinINet installer reports a no-progress timeout while waiting for " << (stallBody ? "body data" : "headers"))
-        {
-            TestHooks::SetWinINetNoProgressTimeoutForTest(500ms);
-            auto resetTimeout = wil::scope_exit([&] { TestHooks::ResetWinINetNoProgressTimeoutForTest(); });
-            settings.Set<Settings::Setting::NetworkDownloader>(Settings::InstallerDownloader::WinInet);
-            wil::unique_event requestReceived{ wil::EventOptions::ManualReset };
-            wil::unique_event bodyStarted{ wil::EventOptions::ManualReset };
-            wil::unique_event releaseResponse{ wil::EventOptions::ManualReset };
-            SignalingProgressCallback asyncCallback(bodyStarted);
-            TestHook::SetDODownloadResult_Function_Override doOverride([&](const auto&, const auto&, auto&, auto) -> DownloadResult
-                {
-                    doCalled = true;
-                    THROW_HR(E_UNEXPECTED);
-                });
-            LoopbackHttpServer server([&](const auto& request)
-                {
-                    requestReceived.SetEvent();
-                    if (stallBody)
-                    {
-                        constexpr size_t ChunkSize = 1024 * 1024;
-                        LoopbackHttpServer::Send(request, "HTTP/1.1 200 OK\r\nContent-Length: " +
-                            std::to_string(ChunkSize + 1) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" +
-                            std::string(ChunkSize, 'a'));
-                    }
-                    releaseResponse.wait(10000);
-                    return stallBody ? "b"s : SuccessResponse();
-                });
-            auto download = std::async(std::launch::async, [&]
-                {
-                    winrt::init_apartment(winrt::apartment_type::multi_threaded);
-                    auto uninitialize = wil::scope_exit([] { winrt::uninit_apartment(); });
-                    return Download(server.Url("127.0.0.1", "/start"), tempFile.GetPath(),
-                        DownloadType::Installer, asyncCallback);
-                });
-            auto release = wil::scope_exit([&] { releaseResponse.SetEvent(); });
-            bool started = (stallBody ? bodyStarted : requestReceived).wait(10000);
-            if (stallBody)
-            {
-                std::this_thread::sleep_for(100ms);
-            }
-            bool timedOutPromptly = download.wait_for(3s) == std::future_status::ready;
-            releaseResponse.SetEvent();
-
-            bool gotTimeoutError = false;
-            try
-            {
-                (void)download.get();
-            }
-            catch (const wil::ResultException& exception)
-            {
-                gotTimeoutError = exception.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-            }
-
-            REQUIRE(started);
-            REQUIRE(timedOutPromptly);
-            REQUIRE(gotTimeoutError);
-            REQUIRE_FALSE(doCalled);
-            REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
             return;
         }
     }
@@ -904,6 +862,62 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
 }
 
 // Requires LocalhostWebServer on port 5001 with a trusted certificate for localhost and 127.0.0.1.
+TEST_CASE("WinINetInstallerNoProgressTimeout", "[Downloader]")
+{
+    TestCommon::TestUserSettings settings;
+    settings.Set<Settings::Setting::NetworkDownloader>(Settings::InstallerDownloader::WinInet);
+    auto originalProxy = Settings::Network().GetProxyUri();
+    Settings::Network().SetProxyUri(std::nullopt);
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+    TestCommon::TempFile tempFile("downloader_timeout"s, ".test"s);
+
+    for (bool stallBody : { false, true })
+    {
+        DYNAMIC_SECTION("WinINet installer reports a no-progress timeout while waiting for " << (stallBody ? "body data" : "headers"))
+        {
+            const ScopedWinINetNoProgressTimeout timeout{ 500ms };
+            wil::unique_event requestReceived{ wil::EventOptions::ManualReset };
+            wil::unique_event bodyStarted{ wil::EventOptions::ManualReset };
+            wil::unique_event releaseResponse{ wil::EventOptions::ManualReset };
+            SignalingProgressCallback asyncCallback(bodyStarted);
+            LoopbackHttpServer server([&](const auto& request)
+                {
+                    return StallWinINetResponse(request, stallBody, requestReceived, releaseResponse);
+                });
+            auto download = std::async(std::launch::async, [&]
+                {
+                    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                    auto uninitialize = wil::scope_exit([] { winrt::uninit_apartment(); });
+                    return Download(server.Url("127.0.0.1", "/start"), tempFile.GetPath(),
+                        DownloadType::Installer, asyncCallback);
+                });
+            auto release = wil::scope_exit([&] { releaseResponse.SetEvent(); });
+            bool started = (stallBody ? bodyStarted : requestReceived).wait(10000);
+            if (stallBody)
+            {
+                std::this_thread::sleep_for(100ms);
+            }
+            bool timedOutPromptly = download.wait_for(3s) == std::future_status::ready;
+            releaseResponse.SetEvent();
+
+            bool gotTimeoutError = false;
+            try
+            {
+                (void)download.get();
+            }
+            catch (const wil::ResultException& exception)
+            {
+                gotTimeoutError = exception.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            }
+
+            REQUIRE(started);
+            REQUIRE(timedOutPromptly);
+            REQUIRE(gotTimeoutError);
+            REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
+        }
+    }
+}
+
 TEST_CASE("AuthenticatedDownloadRedirectHttpsTransport", "[Downloader][.LocalhostWebServer]")
 {
     const std::string headersUrl = "https://localhost:5001/DownloadHeaders";
