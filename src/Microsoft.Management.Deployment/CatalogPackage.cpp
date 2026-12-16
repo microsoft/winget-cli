@@ -107,7 +107,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
 
     Microsoft::Management::Deployment::PackageVersionInfo CatalogPackage::GetPackageVersionInfo(Microsoft::Management::Deployment::PackageVersionId const& versionKey)
     {
-        THROW_HR_IF(E_INVALIDARG, !versionKey);
+        THROW_HR_IF(E_POINTER, !versionKey);
 
         winrt::Microsoft::Management::Deployment::PackageVersionInfo packageVersionInfo{ nullptr };
 

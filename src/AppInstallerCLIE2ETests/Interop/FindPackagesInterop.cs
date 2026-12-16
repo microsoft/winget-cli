@@ -116,7 +116,7 @@ namespace AppInstallerCLIE2ETests.Interop
             var version = package.GetPackageVersionInfo(versionId);
             Assert.That(version, Is.Not.Null);
 
-            Assert.That(() => package.GetPackageVersionInfo(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
+            Assert.That(() => package.GetPackageVersionInfo(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_POINTER));
             Assert.That(package.GetPackageVersionInfo(versionId), Is.Not.Null);
 
             Assert.That(() => version.HasApplicableInstaller(null), Throws.InstanceOf<Exception>().With.Property("HResult").EqualTo(Constants.ErrorCode.E_INVALIDARG));
