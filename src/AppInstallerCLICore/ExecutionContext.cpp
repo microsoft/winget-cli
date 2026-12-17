@@ -130,6 +130,18 @@ namespace AppInstaller::CLI::Execution
             }
         }
 
+        // Change the encoding that human readable output is written in. This overrides the user
+        // setting for this invocation, so that a script can pick the encoding without changing the
+        // settings file. Unsupported values are reported by Command::ValidateArguments.
+        if (Args.Contains(Args::Type::OutputEncoding))
+        {
+            const auto encoding = Settings::TryParseOutputEncoding(Args.GetArg(Args::Type::OutputEncoding));
+            if (encoding)
+            {
+                Reporter.UpdateOutputEncoding(encoding.value());
+            }
+        }
+
         // Change logging level to Info if Verbose not requested
         if (Args.Contains(Args::Type::VerboseLogs))
         {

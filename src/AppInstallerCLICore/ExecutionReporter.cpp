@@ -47,26 +47,13 @@ namespace AppInstaller::CLI::Execution
 #endif
             return ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), buffer, size, charactersRead, nullptr);
         }
-
-        DWORD GetStdHandleType(DWORD stdHandle)
-        {
-            DWORD result = FILE_TYPE_UNKNOWN;
-
-            HANDLE handle = GetStdHandle(stdHandle);
-            if (handle != INVALID_HANDLE_VALUE && handle != NULL)
-            {
-                result = GetFileType(handle);
-            }
-
-            return result;
-        }
     }
 
     Reporter::Reporter() :
         Reporter(std::cout, std::cin)
     {
-        m_outStreamFileType = GetStdHandleType(STD_OUTPUT_HANDLE);
-        m_inStreamFileType = GetStdHandleType(STD_INPUT_HANDLE);
+        m_outStreamFileType = GetStandardHandleType(STD_OUTPUT_HANDLE);
+        m_inStreamFileType = GetStandardHandleType(STD_INPUT_HANDLE);
         DWORD mode = 0;
         m_consoleStreams = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) &&
             GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode);
@@ -106,6 +93,7 @@ namespace AppInstaller::CLI::Execution
         m_outStreamFileType = other.m_outStreamFileType;
         m_inStreamFileType = other.m_inStreamFileType;
         m_consoleStreams = other.m_consoleStreams;
+        m_outputEncoding = other.m_outputEncoding;
 
         SetChannel(other.m_channel);
 
@@ -160,12 +148,24 @@ namespace AppInstaller::CLI::Execution
 
     OutputStream Reporter::GetBasicOutputStream()
     {
+        ApplyOutputEncoding();
         return { *m_out, m_channel == Channel::Output };
+    }
+
+    void Reporter::ApplyOutputEncoding()
+    {
+        if (m_outputEncoding)
+        {
+            // Machine readable channels must stay UTF-8 for the consumers that parse them.
+            m_outputEncoding->SetMachineReadable(m_channel != Channel::Output);
+        }
     }
 
     void Reporter::SetChannel(Channel channel)
     {
         m_channel = channel;
+
+        ApplyOutputEncoding();
 
         if (m_channel != Channel::Output)
         {
@@ -173,6 +173,56 @@ namespace AppInstaller::CLI::Execution
             m_spinner.reset();
             m_progressBar.reset();
         }
+    }
+
+    void Reporter::InitializeOutputEncoding()
+    {
+        if (m_consoleCodePage)
+        {
+            return;
+        }
+
+        // The console is switched to UTF-8 so that the CLI can write UTF-8 to it. A console host
+        // that reads this process's redirected output decodes it with the code page that was
+        // active before the switch, because it chose that code page before this process ran.
+        m_consoleCodePage = std::make_unique<ConsoleOutputCPRestore>(CP_UTF8);
+
+        // The standard output handle type decides whether anyone decodes the output, and the
+        // reporter is the one place that decides that for the conversion.
+        m_outputEncoding = std::make_shared<RedirectedOutputEncoding>(
+            m_out->Get(), m_outStreamFileType, GetOutputCodePage(Settings::User().Get<Setting::OutputEncoding>()));
+
+        ApplyOutputEncoding();
+    }
+
+    UINT Reporter::GetOutputCodePage(OutputEncoding encoding) const
+    {
+        // UTF-8 is what the CLI writes before any conversion. "console" means the code page that
+        // decodes the output, which only differs from UTF-8 while standard output is a pipe.
+        if (encoding == OutputEncoding::Utf8 || !m_consoleCodePage)
+        {
+            return CP_UTF8;
+        }
+
+        return m_consoleCodePage->PreviousCodePage();
+    }
+
+    void Reporter::UpdateOutputEncoding(OutputEncoding encoding)
+    {
+        if (!m_outputEncoding)
+        {
+            return;
+        }
+
+        m_outputEncoding->SetConsumerCodePage(GetOutputCodePage(encoding));
+        ApplyOutputEncoding();
+    }
+
+    void Reporter::SetOutputEncoding(std::shared_ptr<RedirectedOutputEncoding> outputEncoding)
+    {
+        m_outputEncoding = std::move(outputEncoding);
+
+        ApplyOutputEncoding();
     }
 
     void Reporter::SetStyle(VisualStyle style)
