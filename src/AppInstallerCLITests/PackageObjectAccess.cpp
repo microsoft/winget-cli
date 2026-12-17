@@ -39,6 +39,7 @@ namespace
     private:
         Deployment::PackageVersionInfo m_version;
     };
+
 }
 
 TEST_CASE("PackageObjectAccess_RejectsForeignVersions", "[COM]")

@@ -57,11 +57,15 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         Windows::Foundation::Collections::IVector<Microsoft::Management::Deployment::PackageMatchFilter> vector,
         bool isSelector)
     {
+        RETURN_HR_IF(E_INVALIDARG, !searchRequest);
+        RETURN_HR_IF(E_INVALIDARG, !vector);
+
         // Populates either the Filters vector of a searchRequest (if isSelector is false),
         // or the Inclusions and Query (if true)
         for (uint32_t i = 0; i < vector.Size(); ++i)
         {
             Microsoft::Management::Deployment::PackageMatchFilter filter = vector.GetAt(i);
+            RETURN_HR_IF(E_INVALIDARG, !filter);
 
             if (filter.Value().size() == 0)
             {
@@ -106,6 +110,8 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         ::AppInstaller::Repository::SearchRequest* searchRequest,
         winrt::Microsoft::Management::Deployment::FindPackagesOptions const& options)
     {
+        RETURN_HR_IF(E_INVALIDARG, !searchRequest);
+        RETURN_HR_IF(E_INVALIDARG, !options);
         RETURN_IF_FAILED(PopulateSearchRequestFromVector(searchRequest, options.Filters(), false));
         RETURN_IF_FAILED(PopulateSearchRequestFromVector(searchRequest, options.Selectors(), true));
         return S_OK;

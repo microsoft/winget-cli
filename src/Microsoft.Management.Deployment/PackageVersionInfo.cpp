@@ -32,6 +32,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         AppInstaller::Manifest::ManifestComparator::Options GetComparatorOptionsFromInstallOptions(InstallOptions options)
         {
             AppInstaller::Manifest::ManifestComparator::Options result;
+            THROW_HR_IF(E_INVALIDARG, !options);
 
             auto installerType = GetManifestInstallerType(options.InstallerType());
             if (installerType != AppInstaller::Manifest::InstallerTypeEnum::Unknown)

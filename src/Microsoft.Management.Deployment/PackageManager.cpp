@@ -287,6 +287,10 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         for (uint32_t i = 0; i < options.Catalogs().Size(); ++i)
         {
             auto catalog = options.Catalogs().GetAt(i);
+            if (!catalog)
+            {
+                throw hresult_invalid_argument();
+            }
             if (catalog.IsComposite())
             {
                 // Can't make a composite source out of a source that's already a composite.
@@ -880,7 +884,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
             // Perform upgrade version check
             if (upgradeVersion.GetVersion().IsUnknown())
             {
-                if (!(options.AllowUpgradeToUnknownVersion() &&
+                if (!options || !(options.AllowUpgradeToUnknownVersion() &&
                     AppInstaller::Utility::ICUCaseInsensitiveEquals(installedVersion.GetChannel().ToString(), upgradeVersion.GetChannel().ToString())))
                 {
                     THROW_HR(APPINSTALLER_CLI_ERROR_UPGRADE_VERSION_UNKNOWN);
