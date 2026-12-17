@@ -175,6 +175,7 @@ namespace AppInstaller::Utility
             {
                 m_completed.ResetEvent();
                 m_result = {};
+                m_lastProgressTick.store(0, std::memory_order_relaxed);
             }
 
             bool WaitForCompletion(DWORD error, IProgressCallback& progress)
@@ -183,7 +184,14 @@ namespace AppInstaller::Utility
 
                 auto cancelPending = wil::scope_exit([&] { Close(); });
                 const auto timeout = GetWinINetNoProgressTimeout();
-                const auto deadline = std::chrono::steady_clock::now() + timeout;
+                auto deadline = std::chrono::steady_clock::now() + timeout;
+                auto lastProgressTick = m_lastProgressTick.load(std::memory_order_relaxed);
+                if (lastProgressTick > 0)
+                {
+                    const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ lastProgressTick } };
+                    deadline = std::max(deadline, progressTime + timeout);
+                }
+
                 while (!progress.IsCancelledBy(CancelReason::Any))
                 {
                     if (m_completed.wait(50))
@@ -196,6 +204,14 @@ namespace AppInstaller::Utility
                         cancelPending.release();
                         THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
                         return true;
+                    }
+
+                    const auto currentProgressTick = m_lastProgressTick.load(std::memory_order_relaxed);
+                    if (currentProgressTick != lastProgressTick)
+                    {
+                        lastProgressTick = currentProgressTick;
+                        const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ currentProgressTick } };
+                        deadline = std::max(deadline, progressTime + timeout);
                     }
 
                     if (std::chrono::steady_clock::now() >= deadline)
@@ -229,7 +245,7 @@ namespace AppInstaller::Utility
                 }
             }
 
-            static void CALLBACK StatusCallback(HINTERNET handle, DWORD_PTR context, DWORD status, void* information, DWORD)
+            static void CALLBACK StatusCallback(HINTERNET handle, DWORD_PTR context, DWORD status, void* information, DWORD informationLength)
             {
                 if (context == 0)
                 {
@@ -237,7 +253,14 @@ namespace AppInstaller::Utility
                 }
 
                 auto& self = *reinterpret_cast<WinINetAsyncContext*>(context);
-                if (status == INTERNET_STATUS_REQUEST_COMPLETE)
+                if (status == INTERNET_STATUS_RESPONSE_RECEIVED &&
+                    information != nullptr &&
+                    informationLength == sizeof(DWORD) &&
+                    *static_cast<const DWORD*>(information) > 0)
+                {
+                    self.m_lastProgressTick.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+                }
+                else if (status == INTERNET_STATUS_REQUEST_COMPLETE)
                 {
                     self.m_result = *static_cast<INTERNET_ASYNC_RESULT*>(information);
                     self.m_completed.SetEvent();
@@ -254,6 +277,7 @@ namespace AppInstaller::Utility
             wil::unique_event m_completed{ wil::EventOptions::ManualReset };
             wil::unique_event m_closed{ wil::EventOptions::ManualReset };
             INTERNET_ASYNC_RESULT m_result{};
+            std::atomic<std::chrono::steady_clock::rep> m_lastProgressTick{ 0 };
         };
     }
 
@@ -459,8 +483,23 @@ namespace AppInstaller::Utility
                 return {};
             }
 
+            DWORD bytesAvailable = 0;
             asyncContext.Reset();
-            if (!InternetReadFile(urlFile.get(), buffer.get(), bufferSize, &bytesRead))
+            if (!InternetQueryDataAvailable(urlFile.get(), &bytesAvailable, 0, 0))
+            {
+                if (!asyncContext.WaitForCompletion(GetLastError(), progress))
+                {
+                    AICLI_LOG(Core, Info, << "Download cancelled.");
+                    return {};
+                }
+            }
+
+            const DWORD bytesToRead = bytesAvailable > 0
+                ? std::min<DWORD>(bytesAvailable, static_cast<DWORD>(bufferSize))
+                : static_cast<DWORD>(bufferSize);
+
+            asyncContext.Reset();
+            if (!InternetReadFile(urlFile.get(), buffer.get(), bytesToRead, &bytesRead))
             {
                 if (!asyncContext.WaitForCompletion(GetLastError(), progress))
                 {

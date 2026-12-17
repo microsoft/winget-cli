@@ -916,6 +916,43 @@ TEST_CASE("WinINetInstallerNoProgressTimeout", "[Downloader]")
             REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
         }
     }
+
+    SECTION("WinINet installer succeeds when slow chunks arrive within the no-progress timeout")
+    {
+        const ScopedWinINetNoProgressTimeout timeout{ 500ms };
+        constexpr size_t ChunkCount = 8;
+        constexpr size_t ChunkSize = 1024;
+        std::string expectedContent;
+        expectedContent.reserve(ChunkCount * ChunkSize);
+        for (size_t i = 0; i < ChunkCount; ++i)
+        {
+            expectedContent.append(ChunkSize, static_cast<char>('a' + i));
+        }
+
+        LoopbackHttpServer server([&](const auto& request)
+            {
+                LoopbackHttpServer::Send(request, "HTTP/1.1 200 OK\r\nContent-Length: " +
+                    std::to_string(expectedContent.size()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                for (size_t i = 0; i < ChunkCount; ++i)
+                {
+                    std::this_thread::sleep_for(150ms);
+                    LoopbackHttpServer::Send(request, std::string_view(expectedContent).substr(i * ChunkSize, ChunkSize));
+                }
+                return std::string{};
+            });
+
+        ProgressCallback callback;
+        auto result = Download(server.Url("127.0.0.1", "/slow"), tempFile.GetPath(), DownloadType::Installer, callback);
+
+        REQUIRE(result.SizeInBytes == expectedContent.size());
+        auto expectedHash = SHA256::ComputeHash(expectedContent);
+        REQUIRE(SHA256::AreEqual(expectedHash, result.Sha256Hash));
+
+        std::ifstream file(tempFile.GetPath(), std::ios::binary);
+        std::ostringstream downloadedContent;
+        downloadedContent << file.rdbuf();
+        REQUIRE(downloadedContent.str() == expectedContent);
+    }
 }
 
 TEST_CASE("AuthenticatedDownloadRedirectHttpsTransport", "[Downloader][.LocalhostWebServer]")
