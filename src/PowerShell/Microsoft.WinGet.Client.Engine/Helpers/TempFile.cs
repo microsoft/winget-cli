@@ -8,6 +8,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
 {
     using System;
     using System.IO;
+    using System.Linq;
 
     /// <summary>
     /// Creates a temporary file in the user's temporary directory.
@@ -15,6 +16,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
     internal class TempFile : IDisposable
     {
         private readonly bool cleanup;
+        private readonly DirectoryInfo? directory;
 
         private bool disposed = false;
 
@@ -39,9 +41,8 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             else
             {
                 this.FileName = fileName;
-                var randomDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-                Directory.CreateDirectory(randomDir);
-                this.FullPath = Path.Combine(randomDir, this.FileName);
+                this.directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
+                this.FullPath = Path.Combine(this.directory.FullName, this.FileName);
             }
 
             if (deleteIfExists && File.Exists(this.FullPath))
@@ -100,9 +101,27 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
         {
             if (!this.disposed)
             {
-                if (this.cleanup && File.Exists(this.FullPath))
+                if (this.cleanup)
                 {
-                    File.Delete(this.FullPath);
+                    if (File.Exists(this.FullPath))
+                    {
+                        File.Delete(this.FullPath);
+                    }
+
+                    if (this.directory != null)
+                    {
+                        this.directory.Refresh();
+                        if (this.directory.Exists)
+                        {
+                            try
+                            {
+                                this.directory.Delete();
+                            }
+                            catch (IOException) when (Directory.Exists(this.directory.FullName) && this.directory.EnumerateFileSystemInfos().Any())
+                            {
+                            }
+                        }
+                    }
                 }
 
                 this.disposed = true;
