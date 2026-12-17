@@ -337,6 +337,36 @@ namespace TestCommon
                         PackageMatchFilter(PackageMatchField::Id, MatchType::Exact, "AppInstallerCliTest.TestExeInstaller")));
             });
 
+        const TestSourceResult TestInstaller_Exe_UnknownArchitecture(
+            "TestExeInstallerWithUnknownArchitecture"sv,
+            [](std::vector<ResultMatch>& matches, std::weak_ptr<const ISource> source) {
+                auto manifest = YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Exe.yaml"));
+                auto manifest2 = YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe.yaml"));
+                auto manifest3 = YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe_2.yaml"));
+
+                auto testPackage =
+                    TestCompositePackage::Make(
+                        manifest,
+                        TestCompositePackage::MetadataMap
+                        {
+                            { PackageVersionMetadata::InstalledType, "Exe" },
+                            { PackageVersionMetadata::StandardUninstallCommand, "C:\\uninstall.exe" },
+                            { PackageVersionMetadata::SilentUninstallCommand, "C:\\uninstall.exe /silence" },
+                            { PackageVersionMetadata::InstalledArchitecture, "InvalidArch" },
+                        },
+                        std::vector<Manifest>{ manifest3, manifest2, manifest },
+                        source
+                        );
+                for (auto& availablePackage : testPackage->Available)
+                {
+                    availablePackage->IsSameOverride = [](const IPackage*, const IPackage*) { return true; };
+                }
+                matches.emplace_back(
+                    ResultMatch(
+                        testPackage,
+                        PackageMatchFilter(PackageMatchField::Id, MatchType::Exact, "AppInstallerCliTest.TestExeInstaller")));
+            });
+
         const TestSourceResult TestInstaller_Exe_Dependencies(
             "AppInstallerCliTest.TestExeInstaller.Dependencies"sv,
             [](std::vector<ResultMatch>& matches, std::weak_ptr<const ISource> source) {

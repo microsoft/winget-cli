@@ -392,6 +392,17 @@ namespace AppInstaller::CLI::Workflow
                 Name = InstalledPackageVersion->GetProperty(PackageVersionProperty::Name);
                 Id = Package->GetProperty(PackageProperty::Id);
                 InstalledVersion = InstalledPackageVersion->GetProperty(PackageVersionProperty::Version);
+                Architecture = Utility::LocIndString{ std::string_view{ "Unknown" } };
+                auto metadata = InstalledPackageVersion->GetMetadata();
+                auto architecture = metadata.find(PackageVersionMetadata::InstalledArchitecture);
+                if (architecture != metadata.end())
+                {
+                    const auto convertedArchitecture = Utility::ConvertToArchitectureEnum(architecture->second);
+                    if (convertedArchitecture != Utility::Architecture::Unknown)
+                    {
+                        Architecture = Utility::LocIndString{ std::string_view{ ToString(convertedArchitecture) } };
+                    }
+                }
             }
 
             std::shared_ptr<ICompositePackage> Package;
@@ -400,6 +411,7 @@ namespace AppInstaller::CLI::Workflow
             Utility::LocIndString Name;
             Utility::LocIndString Id;
             Utility::LocIndString InstalledVersion;
+            Utility::LocIndString Architecture;
             Utility::LocIndString AvailableVersion;
             Utility::LocIndString Source;
             MatchCriteriaSortKey RelevanceKey;
@@ -407,11 +419,12 @@ namespace AppInstaller::CLI::Workflow
 
         void OutputInstalledPackagesTable(Execution::Context& context, std::vector<InstalledPackagesTableLine>& lines)
         {
-            Execution::TableOutput<5> table(context.Reporter,
+            Execution::TableOutput<6> table(context.Reporter,
                 {
                     Resource::String::SearchName,
                     Resource::String::SearchId,
                     Resource::String::SearchVersion,
+                    Resource::String::ArchitectureHeader,
                     Resource::String::AvailableHeader,
                     Resource::String::SearchSource
                 });
@@ -422,6 +435,7 @@ namespace AppInstaller::CLI::Workflow
                     line.Name,
                     line.Id,
                     line.InstalledVersion,
+                    line.Architecture,
                     line.AvailableVersion,
                     line.Source
                     });
