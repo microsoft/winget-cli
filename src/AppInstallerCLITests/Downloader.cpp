@@ -743,6 +743,7 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
             REQUIRE(started);
             REQUIRE(cancelledBeforeRelease);
             REQUIRE(result.Sha256Hash.empty());
+            REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
             REQUIRE_FALSE(doCalled);
             return;
         }
@@ -761,6 +762,7 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
             DownloadType::Installer, callback, info);
 
         REQUIRE(result.Sha256Hash.empty());
+        REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
         REQUIRE(server.Requests().empty());
         return;
     }
@@ -785,6 +787,7 @@ TEST_CASE("AuthenticatedDownloadRedirectInstallerRouting", "[Downloader]")
             DownloadType::Installer, callback, info);
 
         REQUIRE(result.Sha256Hash.empty());
+        REQUIRE_FALSE(std::filesystem::exists(tempFile.GetPath()));
         REQUIRE(server.Requests().size() == 1);
         return;
     }
