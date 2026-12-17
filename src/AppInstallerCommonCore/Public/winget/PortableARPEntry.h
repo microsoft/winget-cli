@@ -42,6 +42,9 @@ namespace AppInstaller::Registry::Portable
 
         void Delete();
 
+        // Moves an Arm64 entry that earlier versions put in the 32-bit view to the 64-bit view.
+        void MoveFromLegacyView();
+
         Registry::Key GetKey() { return m_key; };
         Manifest::ScopeEnum GetScope() { return m_scope; };
         Utility::Architecture GetArchitecture() { return m_arch; };
@@ -54,6 +57,7 @@ namespace AppInstaller::Registry::Portable
         HKEY m_root;
         std::wstring m_subKey;
         DWORD m_samDesired;
+        bool m_inLegacyView = false;
         Manifest::ScopeEnum m_scope;
         Utility::Architecture m_arch;
     };

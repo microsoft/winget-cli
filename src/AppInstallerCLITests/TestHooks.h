@@ -63,6 +63,12 @@ namespace AppInstaller
         void TestHook_SetDeployedPackageStore_Override(std::function<std::unique_ptr<IPackageStore>(const SourceDetails&)>* value);
     }
 
+    namespace Registry::Portable
+    {
+        using GetPortableARPRootFunc = std::function<HKEY(Manifest::ScopeEnum, REGSAM)>;
+        void TestHook_SetPortableARPRoot_Override(GetPortableARPRootFunc value);
+    }
+
     namespace Fonts
     {
         using GetFontRegistryHiveFunc = std::function<Registry::Key(Manifest::ScopeEnum)>;

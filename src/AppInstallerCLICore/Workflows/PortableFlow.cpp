@@ -148,6 +148,9 @@ namespace AppInstaller::CLI::Workflow
 
         portableInstaller.WinGetPackageIdentifier = packageIdentifier;
         portableInstaller.WinGetSourceIdentifier = sourceIdentifier;
+
+        // Before PortableInstallImpl, whose rollback of a failed install would delete the entry.
+        portableInstaller.MoveARPEntryFromLegacyView();
     }
 
     void InitializePortableInstaller(Execution::Context& context)
