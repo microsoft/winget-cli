@@ -85,7 +85,7 @@ To prefer a source when resolving packages, set its priority from an elevated te
 winget source edit --name winget --priority 1
 ```
 
-If multiple matches remain at the highest priority, refine the search or specify `--source`. The **search** command doesn't filter results by source priority; use **--source** to limit search results to one source. For more information about resolving multiple matches, see [install](install.md#multiple-selections).
+If multiple matches remain at the highest priority, refine the query or specify `--source`. Ordinary **search** result lists aren't filtered by source priority; use `--source` to limit search results to one source. However, **search --versions** resolves a single package and therefore applies source priority like **install** and **show**. By default, **search** skips sources marked `Explicit` unless they are selected with `--source`. For more information about resolving multiple matches, see [install](install.md#multiple-selections).
 
 ## list
 

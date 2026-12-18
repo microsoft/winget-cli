@@ -103,7 +103,7 @@ Use `--sort` repeatedly to select fields in priority order, for example `winget 
 
 Result limits are applied before presentation sorting. This changes neither repository/API result ordering nor the version ordering shown by `--versions`. Multiple-match candidate tables, including interactive package selection, use the same presentation policy.
 
-The **search** command queries all configured sources regardless of [source priority](source.md#source-priority). Use **-s, --source** to limit the search to a specific source. To learn how **install** and **show** resolve a query to a single package using monikers and source priority, see [install](install.md#multiple-selections) and [show](show.md#multiple-selections).
+By default, the **search** command queries all configured sources except those marked `Explicit`. Use **-s, --source** to select a specific source, including an `Explicit` source. Ordinary search result lists aren't filtered by [source priority](source.md#source-priority); however, **search --versions** resolves a single package and therefore applies source priority like **install** and **show**. To learn how **install** and **show** resolve a query to a single package using monikers and source priority, see [install](install.md#multiple-selections) and [show](show.md#multiple-selections).
 
 ## Related topics
 
