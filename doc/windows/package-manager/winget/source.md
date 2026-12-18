@@ -77,13 +77,15 @@ The **add** sub-command also supports the optional **type** parameter. The **typ
 
 ## Source priority
 
-To prefer a source when installing packages, set its priority from an elevated terminal:
+Source priority is used when a single-package command (**install**, **show**, or **download**) finds matching packages in more than one source. Only matches from the highest priority source or sources are kept. If a single package remains at that priority, it is selected without requiring **--source**; if multiple packages remain, you must refine the query or specify **--source**.
+
+To prefer a source when resolving packages, set its priority from an elevated terminal:
 
 ```powershell
 winget source edit --name winget --priority 1
 ```
 
-If multiple matches remain at the highest priority, refine the search or specify `--source`.
+If multiple matches remain at the highest priority, refine the search or specify `--source`. The **search** command doesn't filter results by source priority; use **--source** to limit search results to one source. For more information about resolving multiple matches, see [install](install.md#multiple-selections).
 
 ## list
 

@@ -62,6 +62,13 @@ The string will be treated as a substring. The search by default is also case-in
 * Microscope
 * MyMicro
 
+A package's **moniker** is an optional short alias defined in the package manifest, such as `vscode` for Visual Studio Code. Monikers are not guaranteed to be unique. The `--moniker` option limits the search to the moniker field, while a query without field filters searches across the **Id**, **Name**, **Moniker**, **Command**, and **Tag** fields.
+
+```CMD
+winget search vscode
+winget search --moniker vscode
+```
+
 ## Search options
 
 The search commands supports a number of options or filters to help limit the results.
@@ -71,6 +78,23 @@ The search commands supports a number of options or filters to help limit the re
 | **-e, --exact** | Uses the exact string in the query, including checking for case-sensitivity. It will not use the default behavior of a substring. |
 | **-n, --count** | Restricts the output of the display to the specified count. |
 | **-s, --source** | Restricts the search to the specified [source](source.md) name. |
+
+## Search prioritization
+
+By default, **winget search** performs a case-insensitive substring match on the query. Results are ordered first by match quality, then by field:
+
+1. **Match quality**: exact, case-insensitive matches are returned before partial matches.
+2. **Field priority**: within the same match quality, matches on **Id** are listed first, followed by **Name**, **Moniker**, **Command**, and **Tag**.
+
+The **Match** column in the results shows which field matched the query (for example, `Moniker: vscode`).
+
+The **-e, --exact** option changes the query from a case-insensitive substring match to a case-sensitive exact match. Field filters such as **--id**, **--name**, **--moniker**, **--tag**, and **--command** use the same matching rules, but limit the match to that field. For example:
+
+```CMD
+winget search --moniker vscode --exact
+```
+
+The **search** command queries all configured sources regardless of [source priority](source.md#source-priority). Use **-s, --source** to limit the search to a specific source. To learn how **install** and **show** resolve a query to a single package using monikers and source priority, see [install](install.md#multiple-selections) and [show](show.md#multiple-selections).
 
 ## Related topics
 

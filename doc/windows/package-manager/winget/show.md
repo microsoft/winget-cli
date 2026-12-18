@@ -10,6 +10,8 @@ ms.localizationpriority: medium
 
 The **show** command of the [winget](index.md) tool displays details for the specified application, including details on the source of the application as well as the metadata associated with the application.
 
+The **show** command searches for a single application. The query must match the complete **Id**, **Name**, or **Moniker** field value, ignoring case by default; use **-e, --exact** to require case-sensitive matching.
+
 The **show** command only shows metadata that was submitted with the application. If the submitted application excludes some metadata, then the data will not be displayed.
 
 ## Usage
@@ -41,7 +43,7 @@ The following options are available.
 | **--moniker**   |  Filter results by application moniker. |
 | **-v,--version** |  Use the specified version. The default is the latest version. |
 | **-s,--source** |   Find the application using the specified [source](source.md). |
-| **-e,--exact**     | Find the application using exact match. |
+| **-e,--exact**     | Find the application using an exact, case-sensitive match. Without this option, matching is case-insensitive. |
 | **--versions**    | Show available versions of the application. |
 | **--scope** | Select install scope (user or machine). |
 | **-a, --architecture** | Select the architecture. |
@@ -59,6 +61,21 @@ The following options are available.
 
 If the query provided to **winget** does not result in a single application, then **winget** will display the results of the search. This will provide you with the additional data necessary to refine the search.
 
+The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**). Commands and tags aren't used to resolve a **show** query. When several applications match on these fields, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**.
+
+A moniker is an optional short alias defined in the package manifest (for example, `vscode` for Visual Studio Code). If a moniker is unique, you can use it directly or with **--moniker**:
+
+```CMD
+winget show vscode
+winget show --moniker vscode
+```
+
+If several packages share a moniker, all matching packages are shown so you can refine the query.
+
+If multiple sources provide matching applications, **winget** keeps only the matches from the highest priority [source](source.md#source-priority) (or sources) and ignores lower-priority matches. This can resolve an ambiguous query. If multiple matches remain, refine the query with **--id**, **--name**, **--moniker**, **--exact**, or **--source**.
+
+When the experimental `interactivePackageSelection` feature is enabled (see [settings](settings.md)), **winget** displays a numbered list of matching applications so you can select one. Interactive selection is skipped when interactivity is disabled (for example, with **--disable-interactivity**) or when input or output is redirected; in those cases, **winget** displays the ambiguity error as usual. See [install](install.md#multiple-selections) for more examples.
+
 ## Results of show
 
 If a single application is detected, the following data will be displayed.
@@ -69,7 +86,7 @@ If a single application is detected, the following data will be displayed.
 |--------------|-------------|
 | **Version** | Version of the application. |
 | **Publisher** | Publisher of the application. |
-| **Moniker** | AppMoniker of the application. |
+| **Moniker** | Moniker of the application, if provided in the manifest. |
 | **Description** | Description of the application. |
 | **Homepage**  | Homepage of the application. |
 | **License**  | License of the application. |
