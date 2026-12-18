@@ -65,6 +65,13 @@ The string will be treated as a substring. The search by default is also case-in
 * Microscope
 * MyMicro
 
+A package's **moniker** is an optional short alias defined in the package manifest, such as `vscode` for Visual Studio Code. Monikers are not guaranteed to be unique. The `--moniker` option limits the search to the moniker field, while a query without field filters searches across the **Id**, **Name**, **Moniker**, **Command**, and **Tag** fields.
+
+```CMD
+winget search vscode
+winget search --moniker vscode
+```
+
 ## Search options
 
 The search commands supports a number of options or filters to help limit the results.
@@ -75,13 +82,28 @@ The search commands supports a number of options or filters to help limit the re
 | **-n, --count** | Restricts the output of the display to the specified count. |
 | **-s, --source** | Restricts the search to the specified [source](source.md) name. |
 
-## Result ordering
+## Search prioritization and result ordering
 
-Results are displayed by relevance, then by name within equal-relevance groups, with or without a query. Relevance compares match type first, then matched-field importance. Name sorting is case-insensitive and uses Windows numeric sorting, so otherwise matching names containing `9.0` precede `10.0`.
+By default, **winget search** performs a case-insensitive substring match on the query. Results are displayed by relevance, then by name within equal-relevance groups, with or without a query. Relevance compares match quality first, then matched-field importance:
+
+1. **Match quality**: exact, case-insensitive matches are returned before partial matches.
+2. **Field priority**: within the same match quality, matches on **Id** are listed first, followed by **Name**, **Moniker**, **Command**, and **Tag**.
+
+The **Match** column in the results shows which field matched the query (for example, `Moniker: vscode`).
+
+The **-e, --exact** option changes the query from a case-insensitive substring match to a case-sensitive exact match. Field filters such as **--id**, **--name**, **--moniker**, **--tag**, and **--command** use the same matching rules, but limit the match to that field. For example:
+
+```CMD
+winget search --moniker vscode --exact
+```
+
+Name sorting is case-insensitive and uses Windows numeric sorting, so otherwise matching names containing `9.0` precede `10.0`.
 
 Use `--sort` repeatedly to select fields in priority order, for example `winget search Runtime --sort relevance --sort name --descending`. Sort fields override `output.sortOrder`; `--ascending` / `--descending` override `output.sortDirection`. These [settings](list.md#sort-via-user-settings) override the presentation defaults when the corresponding arguments are absent. For example, `["relevance"]` retains incoming order within relevance groups, while `["name"]` makes name the primary key. Fields without a corresponding column do not distinguish rows.
 
 Result limits are applied before presentation sorting. This changes neither repository/API result ordering nor the version ordering shown by `--versions`. Multiple-match candidate tables, including interactive package selection, use the same presentation policy.
+
+The **search** command queries all configured sources regardless of [source priority](source.md#source-priority). Use **-s, --source** to limit the search to a specific source. To learn how **install** and **show** resolve a query to a single package using monikers and source priority, see [install](install.md#multiple-selections) and [show](show.md#multiple-selections).
 
 ## Related topics
 
