@@ -174,3 +174,6 @@ E2E
 
 # PowerShell Aliases defined in .cs files (not those in AliasesToExport in psd1 files)
 \[Alias\("[a-z]+"\)\]
+
+# Windows SDK WinINet flags and buffer identifiers
+\b(?:INTERNET_BUFFERSA|IRF_ASYNC|IRF_NO_WAIT|lpvBuffer)\b
