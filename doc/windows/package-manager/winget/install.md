@@ -10,7 +10,7 @@ ms.localizationpriority: medium
 
 The **install** command of the [winget](index.md) tool installs the specified application. Use the [**search**](search.md) command to identify the application you want to install.
 
-The **install** command searches for a single application to install. The query must match the complete **Id**, **Name**, or **Moniker** field value, ignoring case by default; use **-e, --exact** to require case-sensitive matching. If there is any ambiguity, you will be prompted to further filter the **install** command to an exact application.
+The **install** command searches for a single application to install. When matching against **Id**, **Name**, or **Moniker**, the query must match the complete field value, ignoring case by default; use **-e, --exact** to require case-sensitive matching. The query is also checked against **PackageFamilyName** and **ProductCode** identifiers. If there is any ambiguity, you will be prompted to further filter the **install** command to an exact application.
 
 ## Usage
 
@@ -95,7 +95,7 @@ winget install --id Microsoft.PowerToys --version 0.15.2
 
 If the query provided to **winget** does not result in a single application, then **winget** will display the results of the search. This will provide you with the additional data necessary to refine the search for a correct install.
 
-The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**). Commands and tags aren't used to resolve an **install** query. When several applications match on these fields, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**.
+The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**), as well as **PackageFamilyName** and **ProductCode** identifiers. Commands and tags aren't used to resolve an **install** query. For indexed sources, when several applications match, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**. Results from REST sources aren't assigned field match criteria, so with equal source priorities an indexed **Moniker** match can be listed before a REST **Id** match.
 
 A moniker is an optional short alias defined in the package manifest (for example, `vscode` for Visual Studio Code). If a moniker is unique, you can install the application by using the moniker as the query or with **--moniker**:
 

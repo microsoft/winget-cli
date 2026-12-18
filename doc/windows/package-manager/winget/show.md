@@ -10,7 +10,7 @@ ms.localizationpriority: medium
 
 The **show** command of the [winget](index.md) tool displays details for the specified application, including details on the source of the application as well as the metadata associated with the application.
 
-The **show** command searches for a single application. The query must match the complete **Id**, **Name**, or **Moniker** field value, ignoring case by default; use **-e, --exact** to require case-sensitive matching.
+The **show** command searches for a single application. When matching against **Id**, **Name**, or **Moniker**, the query must match the complete field value, ignoring case by default; use **-e, --exact** to require case-sensitive matching. The query is also checked against **PackageFamilyName** and **ProductCode** identifiers.
 
 The **show** command only shows metadata that was submitted with the application. If the submitted application excludes some metadata, then the data will not be displayed.
 
@@ -61,7 +61,7 @@ The following options are available.
 
 If the query provided to **winget** does not result in a single application, then **winget** will display the results of the search. This will provide you with the additional data necessary to refine the search.
 
-The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**). Commands and tags aren't used to resolve a **show** query. When several applications match on these fields, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**.
+The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**), as well as **PackageFamilyName** and **ProductCode** identifiers. Commands and tags aren't used to resolve a **show** query. For indexed sources, when several applications match, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**. Results from REST sources aren't assigned field match criteria, so with equal source priorities an indexed **Moniker** match can be listed before a REST **Id** match.
 
 A moniker is an optional short alias defined in the package manifest (for example, `vscode` for Visual Studio Code). If a moniker is unique, you can use it directly or with **--moniker**:
 
