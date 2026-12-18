@@ -178,7 +178,7 @@ namespace AppInstaller::Utility
                 m_lastProgressTick.store(0, std::memory_order_relaxed);
             }
 
-            bool WaitForCompletion(DWORD error, IProgressCallback& progress)
+            bool WaitForCompletion(DWORD error, IProgressCallback& progress, DWORD* completionError = nullptr)
             {
                 THROW_WIN32_IF_MSG(error, error != ERROR_IO_PENDING, "WinINet request failed.");
 
@@ -202,7 +202,14 @@ namespace AppInstaller::Utility
                         }
 
                         cancelPending.release();
-                        THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
+                        if (completionError)
+                        {
+                            *completionError = m_result.dwError;
+                        }
+                        else
+                        {
+                            THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
+                        }
                         return true;
                     }
 
@@ -488,11 +495,22 @@ namespace AppInstaller::Utility
             // reports as immediately readable rather than waiting to fill a buffer.
             available = 0;
             asyncContext.Reset();
-            if (!InternetQueryDataAvailable(urlFile.get(), &available, 0, 0) &&
-                !asyncContext.WaitForCompletion(GetLastError(), progress))
+            if (!InternetQueryDataAvailable(urlFile.get(), &available, 0, 0))
             {
-                AICLI_LOG(Core, Info, << "Download cancelled.");
-                return {};
+                DWORD queryError = GetLastError();
+                if (queryError == ERROR_IO_PENDING && !asyncContext.WaitForCompletion(queryError, progress, &queryError))
+                {
+                    AICLI_LOG(Core, Info, << "Download cancelled.");
+                    return {};
+                }
+
+                // Availability is only a hint. The query never consumes body
+                // bytes, and a normal read will report any real transfer error.
+                if (queryError != ERROR_SUCCESS)
+                {
+                    AICLI_LOG(Core, Verbose, << "WinINet availability query failed: " << queryError);
+                    available = 0;
+                }
             }
 
             // Only a successful zero-byte read proves EOF. Use a one-byte
