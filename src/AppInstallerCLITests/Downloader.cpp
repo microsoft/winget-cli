@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
+#include "../AppInstallerCommonCore/WinINetProgressDeadline.h"
 #include "TestCommon.h"
 #include "AppInstallerDownloader.h"
 #include "HttpStream/HttpLocalCache.h"
@@ -873,6 +874,24 @@ TEST_CASE("WinINetInstallerNoProgressTimeout", "[Downloader]")
     Settings::Network().SetProxyUri(std::nullopt);
     auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
     TestCommon::TempFile tempFile("downloader_timeout"s, ".test"s);
+
+    SECTION("A pending operation stays alive while receiving data and expires after it stalls")
+    {
+        using Deadline = AppInstaller::Utility::details::WinINetProgressDeadline;
+        const auto began = Deadline::Clock::time_point{} + 1s;
+        Deadline deadline{ began, 500ms };
+
+        REQUIRE_FALSE(deadline.Expired(began + 399ms));
+        deadline.Observe(began + 400ms);
+        REQUIRE_FALSE(deadline.Expired(began + 799ms));
+        deadline.Observe(began + 800ms);
+
+        // Neither repeated nor older notifications may move the last deadline.
+        deadline.Observe(began + 800ms);
+        deadline.Observe(began + 400ms);
+        REQUIRE_FALSE(deadline.Expired(began + 1299ms));
+        REQUIRE(deadline.Expired(began + 1300ms));
+    }
 
     for (bool stallBody : { false, true })
     {

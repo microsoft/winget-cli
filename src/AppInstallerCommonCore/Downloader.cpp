@@ -13,6 +13,7 @@
 #include "Public/winget/NetworkSettings.h"
 #include "Public/winget/Filesystem.h"
 #include "DODownloader.h"
+#include "WinINetProgressDeadline.h"
 #include "HttpStream/HttpRandomAccessStream.h"
 #include "Public/winget/ThreadGlobals.h"
 
@@ -184,12 +185,12 @@ namespace AppInstaller::Utility
 
                 auto cancelPending = wil::scope_exit([&] { Close(); });
                 const auto timeout = GetWinINetNoProgressTimeout();
-                auto deadline = std::chrono::steady_clock::now() + timeout;
+                details::WinINetProgressDeadline deadline{ std::chrono::steady_clock::now(), timeout };
                 auto lastProgressTick = m_lastProgressTick.load(std::memory_order_relaxed);
                 if (lastProgressTick > 0)
                 {
                     const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ lastProgressTick } };
-                    deadline = std::max(deadline, progressTime + timeout);
+                    deadline.Observe(progressTime);
                 }
 
                 while (!progress.IsCancelledBy(CancelReason::Any))
@@ -218,10 +219,10 @@ namespace AppInstaller::Utility
                     {
                         lastProgressTick = currentProgressTick;
                         const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ currentProgressTick } };
-                        deadline = std::max(deadline, progressTime + timeout);
+                        deadline.Observe(progressTime);
                     }
 
-                    if (std::chrono::steady_clock::now() >= deadline)
+                    if (deadline.Expired(std::chrono::steady_clock::now()))
                     {
                         AICLI_LOG(Core, Error, << "WinINet request made no progress for " << timeout.count()
                             << " ms. Check the network connection or configured proxy.");
