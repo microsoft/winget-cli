@@ -372,9 +372,8 @@ namespace AppInstaller::Utility
         // Keep the output alive until the async context has closed the request.
         constexpr DWORD bufferSize = 1024 * 1024; // 1MB
         auto buffer = std::make_unique<BYTE[]>(bufferSize);
-        INTERNET_BUFFERSA readBuffer{};
-        readBuffer.dwStructSize = sizeof(readBuffer);
-        readBuffer.lpvBuffer = buffer.get();
+        DWORD available = 0;
+        DWORD bytesRead = 0;
         WinINetAsyncContext asyncContext{ session, urlFile };
         const DWORD_PTR requestContext = reinterpret_cast<DWORD_PTR>(&asyncContext);
         DWORD requestStatus = 0;
@@ -475,7 +474,6 @@ namespace AppInstaller::Utility
         // Setup hash engine
         SHA256 hashEngine;
 
-        DWORD bytesRead = 0;
         LONGLONG bytesDownloaded = 0;
 
         do
@@ -486,38 +484,26 @@ namespace AppInstaller::Utility
                 return {};
             }
 
-            // Drain available data in bulk without waiting to fill the buffer.
-            readBuffer.dwBufferLength = bufferSize;
+            // Wait for data to become available, then read only what WinINet
+            // reports as immediately readable rather than waiting to fill a buffer.
+            available = 0;
             asyncContext.Reset();
-            if (InternetReadFileExA(urlFile.get(), &readBuffer, IRF_ASYNC | IRF_NO_WAIT, 0))
+            if (!InternetQueryDataAvailable(urlFile.get(), &available, 0, 0) &&
+                !asyncContext.WaitForCompletion(GetLastError(), progress))
             {
-                bytesRead = readBuffer.dwBufferLength;
-            }
-            else
-            {
-                if (!asyncContext.WaitForCompletion(GetLastError(), progress))
-                {
-                    AICLI_LOG(Core, Info, << "Download cancelled.");
-                    return {};
-                }
-
-                // The asynchronous completion can leave the requested length unchanged.
-                // Do not treat it as a byte count; use a regular one-byte read below.
-                bytesRead = 0;
+                AICLI_LOG(Core, Info, << "Download cancelled.");
+                return {};
             }
 
-            if (bytesRead == 0)
+            // Only a successful zero-byte read proves EOF. Use a one-byte
+            // read when the availability query does not provide a count.
+            DWORD readSize = available ? std::min(available, bufferSize) : 1;
+            asyncContext.Reset();
+            if (!InternetReadFile(urlFile.get(), buffer.get(), readSize, &bytesRead) &&
+                !asyncContext.WaitForCompletion(GetLastError(), progress))
             {
-                // A read that does not wait can return zero while the response is still open.
-                // Wait for one byte or EOF so progress and cancellation are measured
-                // without waiting for an entire buffer or polling an empty stream.
-                asyncContext.Reset();
-                if (!InternetReadFile(urlFile.get(), buffer.get(), 1, &bytesRead) &&
-                    !asyncContext.WaitForCompletion(GetLastError(), progress))
-                {
-                    AICLI_LOG(Core, Info, << "Download cancelled.");
-                    return {};
-                }
+                AICLI_LOG(Core, Info, << "Download cancelled.");
+                return {};
             }
 
             hashEngine.Add(buffer.get(), bytesRead);
