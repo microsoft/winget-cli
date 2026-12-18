@@ -13,8 +13,11 @@
 #include "Public/winget/NetworkSettings.h"
 #include "Public/winget/Filesystem.h"
 #include "DODownloader.h"
+#include "WinINetProgressDeadline.h"
 #include "HttpStream/HttpRandomAccessStream.h"
 #include "Public/winget/ThreadGlobals.h"
+
+#include <atomic>
 
 using namespace AppInstaller::Runtime;
 using namespace AppInstaller::Settings;
@@ -28,6 +31,22 @@ namespace AppInstaller::Utility
 {
     namespace
     {
+        constexpr auto DefaultWinINetNoProgressTimeout = std::chrono::minutes{ 5 };
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        std::atomic<std::chrono::milliseconds::rep> s_WinINetNoProgressTimeoutMs{
+            std::chrono::duration_cast<std::chrono::milliseconds>(DefaultWinINetNoProgressTimeout).count()
+        };
+#endif
+
+        std::chrono::milliseconds GetWinINetNoProgressTimeout()
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            return std::chrono::milliseconds{ s_WinINetNoProgressTimeoutMs.load() };
+#else
+            return DefaultWinINetNoProgressTimeout;
+#endif
+        }
+
         std::wstring GetHttpQueryString(const wil::unique_hinternet& urlFile, DWORD queryProperty)
         {
             std::wstring result = {};
@@ -157,13 +176,23 @@ namespace AppInstaller::Utility
             {
                 m_completed.ResetEvent();
                 m_result = {};
+                m_lastProgressTick.store(0, std::memory_order_relaxed);
             }
 
-            bool WaitForCompletion(DWORD error, IProgressCallback& progress)
+            bool WaitForCompletion(DWORD error, IProgressCallback& progress, DWORD* completionError = nullptr)
             {
                 THROW_WIN32_IF_MSG(error, error != ERROR_IO_PENDING, "WinINet request failed.");
 
                 auto cancelPending = wil::scope_exit([&] { Close(); });
+                const auto timeout = GetWinINetNoProgressTimeout();
+                details::WinINetProgressDeadline deadline{ std::chrono::steady_clock::now(), timeout };
+                auto lastProgressTick = m_lastProgressTick.load(std::memory_order_relaxed);
+                if (lastProgressTick > 0)
+                {
+                    const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ lastProgressTick } };
+                    deadline.Observe(progressTime);
+                }
+
                 while (!progress.IsCancelledBy(CancelReason::Any))
                 {
                     if (m_completed.wait(50))
@@ -174,8 +203,33 @@ namespace AppInstaller::Utility
                         }
 
                         cancelPending.release();
-                        THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
+                        if (completionError)
+                        {
+                            *completionError = m_result.dwError;
+                        }
+                        else
+                        {
+                            THROW_WIN32_IF_MSG(m_result.dwError, m_result.dwError != ERROR_SUCCESS, "WinINet request failed.");
+                        }
                         return true;
+                    }
+
+                    const auto currentProgressTick = m_lastProgressTick.load(std::memory_order_relaxed);
+                    if (currentProgressTick != lastProgressTick)
+                    {
+                        lastProgressTick = currentProgressTick;
+                        const auto progressTime = std::chrono::steady_clock::time_point{ std::chrono::steady_clock::duration{ currentProgressTick } };
+                        deadline.Observe(progressTime);
+                    }
+
+                    if (deadline.Expired(std::chrono::steady_clock::now()))
+                    {
+                        AICLI_LOG(Core, Error, << "WinINet request made no progress for " << timeout.count()
+                            << " ms. Check the network connection or configured proxy.");
+                        THROW_HR_MSG(
+                            HRESULT_FROM_WIN32(ERROR_TIMEOUT),
+                            "WinINet request made no progress before the timeout. Check the network connection or configured proxy."
+                        );
                     }
                 }
 
@@ -199,7 +253,7 @@ namespace AppInstaller::Utility
                 }
             }
 
-            static void CALLBACK StatusCallback(HINTERNET handle, DWORD_PTR context, DWORD status, void* information, DWORD)
+            static void CALLBACK StatusCallback(HINTERNET handle, DWORD_PTR context, DWORD status, void* information, DWORD informationLength)
             {
                 if (context == 0)
                 {
@@ -207,7 +261,14 @@ namespace AppInstaller::Utility
                 }
 
                 auto& self = *reinterpret_cast<WinINetAsyncContext*>(context);
-                if (status == INTERNET_STATUS_REQUEST_COMPLETE)
+                if (status == INTERNET_STATUS_RESPONSE_RECEIVED &&
+                    information != nullptr &&
+                    informationLength == sizeof(DWORD) &&
+                    *static_cast<const DWORD*>(information) > 0)
+                {
+                    self.m_lastProgressTick.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+                }
+                else if (status == INTERNET_STATUS_REQUEST_COMPLETE)
                 {
                     self.m_result = *static_cast<INTERNET_ASYNC_RESULT*>(information);
                     self.m_completed.SetEvent();
@@ -224,6 +285,7 @@ namespace AppInstaller::Utility
             wil::unique_event m_completed{ wil::EventOptions::ManualReset };
             wil::unique_event m_closed{ wil::EventOptions::ManualReset };
             INTERNET_ASYNC_RESULT m_result{};
+            std::atomic<std::chrono::steady_clock::rep> m_lastProgressTick{ 0 };
         };
     }
 
@@ -253,6 +315,18 @@ namespace AppInstaller::Utility
             std::vector<DownloadRequestHeader>& requestHeaders)
         {
             return ApplyRedirectPolicy(currentUrl, location, requestHeaders);
+        }
+
+        void SetWinINetNoProgressTimeoutForTest(std::chrono::milliseconds timeout)
+        {
+            s_WinINetNoProgressTimeoutMs.store(timeout.count());
+        }
+
+        void ResetWinINetNoProgressTimeoutForTest()
+        {
+            s_WinINetNoProgressTimeoutMs.store(
+                std::chrono::duration_cast<std::chrono::milliseconds>(DefaultWinINetNoProgressTimeout).count()
+            );
         }
     }
 #endif
@@ -303,6 +377,11 @@ namespace AppInstaller::Utility
 
         std::string currentUrl = url;
         wil::unique_hinternet urlFile;
+        // Keep the output alive until the async context has closed the request.
+        constexpr DWORD bufferSize = 1024 * 1024; // 1MB
+        auto buffer = std::make_unique<BYTE[]>(bufferSize);
+        DWORD available = 0;
+        DWORD bytesRead = 0;
         WinINetAsyncContext asyncContext{ session, urlFile };
         const DWORD_PTR requestContext = reinterpret_cast<DWORD_PTR>(&asyncContext);
         DWORD requestStatus = 0;
@@ -403,10 +482,6 @@ namespace AppInstaller::Utility
         // Setup hash engine
         SHA256 hashEngine;
 
-        const int bufferSize = 1024 * 1024; // 1MB
-        auto buffer = std::make_unique<BYTE[]>(bufferSize);
-
-        DWORD bytesRead = 0;
         LONGLONG bytesDownloaded = 0;
 
         do
@@ -417,14 +492,37 @@ namespace AppInstaller::Utility
                 return {};
             }
 
+            // Wait for data to become available, then read only what WinINet
+            // reports as immediately readable rather than waiting to fill a buffer.
+            available = 0;
             asyncContext.Reset();
-            if (!InternetReadFile(urlFile.get(), buffer.get(), bufferSize, &bytesRead))
+            if (!InternetQueryDataAvailable(urlFile.get(), &available, 0, 0))
             {
-                if (!asyncContext.WaitForCompletion(GetLastError(), progress))
+                DWORD queryError = GetLastError();
+                if (queryError == ERROR_IO_PENDING && !asyncContext.WaitForCompletion(queryError, progress, &queryError))
                 {
                     AICLI_LOG(Core, Info, << "Download cancelled.");
                     return {};
                 }
+
+                // Availability is only a hint. The query never consumes body
+                // bytes, and a normal read will report any real transfer error.
+                if (queryError != ERROR_SUCCESS)
+                {
+                    AICLI_LOG(Core, Verbose, << "WinINet availability query failed: " << queryError);
+                    available = 0;
+                }
+            }
+
+            // Only a successful zero-byte read proves EOF. Use a one-byte
+            // read when the availability query does not provide a count.
+            DWORD readSize = available ? std::min(available, bufferSize) : 1;
+            asyncContext.Reset();
+            if (!InternetReadFile(urlFile.get(), buffer.get(), readSize, &bytesRead) &&
+                !asyncContext.WaitForCompletion(GetLastError(), progress))
+            {
+                AICLI_LOG(Core, Info, << "Download cancelled.");
+                return {};
             }
 
             hashEngine.Add(buffer.get(), bytesRead);
@@ -593,7 +691,31 @@ namespace AppInstaller::Utility
         // Use std::ofstream::app to append to previous empty file so that it will not
         // create a new file and clear motw.
         std::ofstream outfile(dest, std::ofstream::binary | std::ofstream::app);
-        return WinINetDownloadToStream(url, outfile, progress, info);
+        auto removeIncompleteDownload = [&]
+        {
+            outfile.close();
+            std::error_code ec;
+            std::filesystem::remove(dest, ec);
+            if (ec)
+            {
+                AICLI_LOG(Core, Warning, << "Failed to remove incomplete download at " << dest << ": " << ec.message());
+            }
+        };
+
+        try
+        {
+            auto result = WinINetDownloadToStream(url, outfile, progress, info);
+            if (result.Sha256Hash.empty())
+            {
+                removeIncompleteDownload();
+            }
+            return result;
+        }
+        catch (...)
+        {
+            removeIncompleteDownload();
+            throw;
+        }
     }
 
     using namespace std::string_view_literals;
