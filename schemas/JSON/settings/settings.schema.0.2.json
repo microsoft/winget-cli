@@ -10,7 +10,7 @@
         "autoUpdateIntervalInMinutes": {
           "description": "Number of minutes before source update",
           "type": "integer",
-          "default": 5,
+          "default": 15,
           "minimum": 0,
           "maximum": 43200
         }
