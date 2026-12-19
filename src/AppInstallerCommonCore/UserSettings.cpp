@@ -27,7 +27,7 @@ namespace AppInstaller::Settings
 
     // For documentation on these settings, see: https://aka.ms/winget-settings
     // "source": {
-    //    "autoUpdateIntervalInMinutes": 5
+    //    "autoUpdateIntervalInMinutes": 15
     // },
 })"sv;
 
