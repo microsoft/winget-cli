@@ -345,6 +345,7 @@ luffy
 Luffytaro
 maclachlan
 Madhusudhan
+Majkey
 MAJORVERSION
 MAKEWORD
 malware
