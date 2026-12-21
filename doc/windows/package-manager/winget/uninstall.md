@@ -53,6 +53,7 @@ The options allow you to customize the uninstall experience to meet your needs.
 | **--preserve** | Retains all files and directories created by the package (portable). |
 | **--header** | Optional Windows-Package-Manager REST source HTTP header. |
 | **--accept-source-agreements** | Accept all source agreements during source operations. |
+| **--ignore-unavailable** | Ignore unavailable (not installed) packages when uninstalling multiple packages; remaining packages continue to uninstall |
 | **-?, --help** | Get additional help on this command. |
 | **--wait** | Prompts the user to press any key before exiting. |
 | **--logs, --open-logs** | Open the default logs location. |

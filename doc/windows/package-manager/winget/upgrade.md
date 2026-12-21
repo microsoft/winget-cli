@@ -50,6 +50,7 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **--locale**                      | Locale to use (BCP 47 format, such as `en-US` or the language-only tag `en`).                                             |
 | **--ignore-security-hash**        | Ignore the installer hash check failure.                                                                                    |
 | **--ignore-local-archive-malware-scan** | Ignore the malware scan performed as part of installing an archive-type package from a local manifest.                  |
+| **--ignore-unavailable** | Ignore unavailable packages when upgrading multiple packages; remaining packages continue to upgrade |
 | **--accept-package-agreements**   | Accept all license agreements for packages.                                                                                 |
 | **--accept-source-agreements**    | Accept all source agreements during source operations.                                                                      |
 | **--header**                      | Optional Windows-Package-Manager REST source HTTP header.                                                                   |

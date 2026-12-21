@@ -231,6 +231,30 @@ TEST_CASE("UninstallFlow_UninstallMultiple_NotAllInstalled", "[UninstallFlow][wo
     REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_NOT_ALL_QUERIES_FOUND_SINGLE);
 }
 
+TEST_CASE("UninstallFlow_UninstallMultiple_IgnoreUnavailable", "[UninstallFlow][workflow][MultiQuery]")
+{
+    TestCommon::TempFile exeUninstallResultPath("TestExeUninstalled.txt");
+
+    std::ostringstream uninstallOutput;
+    TestContext context{ uninstallOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ TSR::TestInstaller_Exe }));
+    OverrideForExeUninstall(context);
+    context.Args.AddArg(Execution::Args::Type::MultiQuery, TSR::TestInstaller_Exe.Query);
+    context.Args.AddArg(Execution::Args::Type::MultiQuery, TSR::TestInstaller_Msix.Query);
+    context.Args.AddArg(Execution::Args::Type::IgnoreUnavailable);
+
+    UninstallCommand uninstall({});
+    uninstall.Execute(context);
+    INFO(uninstallOutput.str());
+
+    // Verify the available package was uninstalled despite the missing one,
+    // and the unavailable package was reported as not found.
+    REQUIRE(!context.IsTerminated());
+    REQUIRE(std::filesystem::exists(exeUninstallResultPath.GetPath()));
+    REQUIRE(uninstallOutput.str().find(Resource::LocString(Resource::String::MultiQueryPackageNotFound(AppInstaller::Utility::LocIndString{ TSR::TestInstaller_Msix.Query })).get()) != std::string::npos);
+}
+
 TEST_CASE("UninstallFlow_AdminContextWithUserScopeInstall", "[UninstallFlow][workflow]")
 {
     const auto installedType = GENERATE("Burn", "Msi", "Wix", "Portable", "Font");
