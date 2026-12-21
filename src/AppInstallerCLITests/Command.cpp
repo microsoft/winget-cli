@@ -6,6 +6,7 @@
 #include <AppInstallerStrings.h>
 #include <Commands/ListCommand.h>
 #include <Commands/RootCommand.h>
+#include <Commands/UninstallCommand.h>
 #include <Commands/UpgradeCommand.h>
 #include <winget/Locale.h>
 #include <winget/UserSettings.h>
@@ -759,6 +760,30 @@ TEST_CASE("ListCommand_IgnoreUnknownArguments", "[command][ignore-unknown]")
     {
         REQUIRE_THROWS_AS(command.ValidateArguments(args), CommandException);
     }
+}
+
+TEST_CASE("UpgradeCommand_IgnoreUnavailableArgument", "[command][ignore-unavailable]")
+{
+    UpgradeCommand command({});
+    Args args;
+    Invocation invocation{ std::vector<std::string>{ "--ignore-unavailable", "First.Package", "Second.Package" } };
+    command.ParseArguments(invocation, args);
+
+    REQUIRE_NOTHROW(command.ValidateArguments(args));
+    REQUIRE(args.Contains(Args::Type::IgnoreUnavailable));
+    REQUIRE(args.Contains(Args::Type::MultiQuery));
+}
+
+TEST_CASE("UninstallCommand_IgnoreUnavailableArgument", "[command][ignore-unavailable]")
+{
+    UninstallCommand command({});
+    Args args;
+    Invocation invocation{ std::vector<std::string>{ "--ignore-unavailable", "First.Package", "Second.Package" } };
+    command.ParseArguments(invocation, args);
+
+    REQUIRE_NOTHROW(command.ValidateArguments(args));
+    REQUIRE(args.Contains(Args::Type::IgnoreUnavailable));
+    REQUIRE(args.Contains(Args::Type::MultiQuery));
 }
 
 TEST_CASE("EnsurePackageSortFieldCountMatchesLimit", "[command][listsort]")

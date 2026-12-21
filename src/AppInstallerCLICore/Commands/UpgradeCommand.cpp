@@ -78,6 +78,7 @@ namespace AppInstaller::CLI
             Argument::ForType(Args::Type::Sort),
             Argument::ForType(Args::Type::SortAscending),
             Argument::ForType(Args::Type::SortDescending),
+            Argument::ForType(Args::Type::IgnoreUnavailable),
         };
     }
 

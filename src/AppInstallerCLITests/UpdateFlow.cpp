@@ -1156,6 +1156,7 @@ TEST_CASE("UpdateFlow_UpdateMultiple_NotAllFound", "[UpdateFlow][workflow][Multi
 
         REQUIRE(!context.IsTerminated());
         REQUIRE(std::filesystem::exists(exeUpdateResultPath.GetPath()));
+        REQUIRE(updateOutput.str().find(Resource::LocString(Resource::String::MultiQueryPackageNotFound(AppInstaller::Utility::LocIndString{ TSR::TestInstaller_Msix.Query })).get()) != std::string::npos);
     }
     SECTION("Don't ignore unavailable")
     {
