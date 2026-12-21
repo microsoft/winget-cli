@@ -41,6 +41,10 @@
   </ItemDefinitionGroup>
 
   <!-- For C# -->
+  <PropertyGroup>
+    <!-- Keep low and moderate vulnerability advisories visible without failing restore. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902</WarningsNotAsErrors>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(WinGetMacros)' != ''">
     <DefineConstants>$(WinGetMacros)$(DefineConstants)</DefineConstants>
   </PropertyGroup>
