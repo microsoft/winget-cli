@@ -806,6 +806,29 @@ TEST_CASE("PIPS_LocalFile_FullIndex", "[pips][local_file]")
     REQUIRE(!fs::exists(state));
 }
 
+TEST_CASE("PIPS_LocalFile_FullIndexRechecksTrustOnOpen", "[pips][local_file]")
+{
+    TestHook::SetSingleExperimentalFeature_Override deltaDisabled{ ExperimentalFeature::Feature::DeltaIndex, false };
+    TestPreIndexedSource source{ { MakeIndexFields(s_Package1Id) } };
+    source.Publish(s_FirstVersion);
+    source.CleanSources();
+
+    auto factory = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Create();
+    SourceDetails details = source.MakeDetails();
+    TestProgress callback;
+    std::shared_ptr<ISourceReference> reference;
+    {
+        TestHook::SetSourcePackageTrustValidation_Override trustOverride;
+        REQUIRE(factory->Add(details, callback));
+        reference = factory->Create(details);
+        REQUIRE_FALSE(reference->ShouldUpdateBeforeOpen(TimeSpan::zero()));
+    }
+
+    REQUIRE_THROWS_HR(reference->Open(callback), APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE);
+    REQUIRE(reference->ShouldUpdateBeforeOpen(TimeSpan::zero()));
+    REQUIRE(factory->Remove(details, callback));
+}
+
 TEST_CASE("PIPS_LocalFile_Delta_Add", "[pips][local_file][delta]")
 {
     TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };

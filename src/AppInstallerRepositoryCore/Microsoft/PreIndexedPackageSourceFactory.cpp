@@ -103,7 +103,7 @@ namespace AppInstaller::Repository::Microsoft
                 }
 
                 // Check that the form is consistent with itself
-                if (!m_form->IsUsable(*store, progress))
+                if (!m_form->ArePackagesConsistent(*store, progress))
                 {
                     AICLI_LOG(Repo, Verbose, << "Source `" << m_details.Name << "` is not currently usable");
                     return true;

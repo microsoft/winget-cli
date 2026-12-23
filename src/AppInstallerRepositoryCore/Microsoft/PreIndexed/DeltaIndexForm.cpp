@@ -89,7 +89,7 @@ namespace AppInstaller::Repository::Microsoft::PreIndexed
                     store.GetVersion(GetBaselineKey()).has_value();
             }
 
-            bool IsUsable(IPackageStore& store, IProgressCallback& progress) override
+            bool ArePackagesConsistent(IPackageStore& store, IProgressCallback& progress) override
             {
                 if (!m_data.HasBaselineIdentity())
                 {
