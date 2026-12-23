@@ -264,6 +264,10 @@ namespace AppInstaller::Repository::Microsoft::PreIndexed
                     {
                         m_stores.emplace_back(CreateDeployedStore(details));
                     }
+                    else
+                    {
+                        m_resolved = m_stores.front().get();
+                    }
                 }
             }
 

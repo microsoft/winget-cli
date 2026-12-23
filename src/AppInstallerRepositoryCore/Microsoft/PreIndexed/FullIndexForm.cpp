@@ -56,10 +56,10 @@ namespace AppInstaller::Repository::Microsoft::PreIndexed
                 return GetHeldVersion(store).has_value();
             }
 
-            bool IsUsable(IPackageStore& store, IProgressCallback&) override
+            bool ArePackagesConsistent(IPackageStore&, IProgressCallback&) override
             {
                 // There is only one package, so there is nothing for it to disagree with.
-                return IsHeld(store);
+                return true;
             }
 
             std::optional<Msix::PackageVersion> GetHeldVersion(const IPackageStore& store) const override
