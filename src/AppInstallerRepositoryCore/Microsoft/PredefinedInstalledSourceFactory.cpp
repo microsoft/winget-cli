@@ -11,6 +11,7 @@
 #include <winget/Registry.h>
 #include <AppInstallerArchitecture.h>
 #include <winget/ExperimentalFeature.h>
+#include <atomic>
 
 using namespace std::string_literals;
 using namespace std::string_view_literals;
@@ -56,6 +57,96 @@ namespace AppInstaller::Repository::Microsoft
             }
 
             return cacheData.GetPropertyByPrimaryId(versionKey->ManifestId, PackageVersionProperty::Name);
+        }
+
+        struct MSIXEntry
+        {
+            winrt::Windows::ApplicationModel::Package Package;
+            Utility::NormalizedString Id;
+            Utility::NormalizedString Version;
+            std::optional<Utility::NormalizedString> Name;
+            std::exception_ptr DisplayNameError;
+        };
+
+        bool CanReadDisplayNamesOnWorkerThreads()
+        {
+            wil::unique_handle token;
+            if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, token.put()) || GetLastError() != ERROR_NO_TOKEN)
+            {
+                return false;
+            }
+
+            ULONG languageCount = 0;
+            ULONG bufferSize = 0;
+            return GetThreadPreferredUILanguages(MUI_LANGUAGE_NAME | MUI_THREAD_LANGUAGES, &languageCount, nullptr, &bufferSize) && languageCount == 0;
+        }
+
+        void ReadMSIXDisplayNames(std::vector<MSIXEntry>& entries)
+        {
+            const size_t missingNames = std::count_if(entries.begin(), entries.end(), [](const auto& entry) { return !entry.Name; });
+            if (missingNames == 0 || Runtime::IsRunningAsSystem())
+            {
+                return;
+            }
+
+            std::atomic<size_t> next{ 0 };
+            auto readNames = [&]()
+            {
+                for (size_t i = next++; i < entries.size(); i = next++)
+                {
+                    auto& entry = entries[i];
+                    if (entry.Name)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        auto displayName = entry.Package.DisplayName();
+                        if (!displayName.empty())
+                        {
+                            entry.Name = Utility::ConvertToUTF8(displayName);
+                        }
+                    }
+                    catch (...)
+                    {
+                        entry.DisplayNameError = std::current_exception();
+                    }
+                }
+            };
+
+            constexpr size_t MaxConcurrency = 4;
+            std::vector<std::thread> workers;
+            auto joinWorkers = wil::scope_exit([&]()
+            {
+                for (auto& worker : workers)
+                {
+                    worker.join();
+                }
+            });
+
+            if (missingNames > 1 && CanReadDisplayNamesOnWorkerThreads())
+            {
+                try
+                {
+                    for (size_t i = 1; i < std::min(MaxConcurrency, missingNames); ++i)
+                    {
+                        workers.emplace_back([&]()
+                        {
+                            if (SUCCEEDED(LOG_IF_FAILED(RoInitialize(RO_INIT_MULTITHREADED))))
+                            {
+                                readNames();
+                                RoUninitialize();
+                            }
+                        });
+                    }
+                }
+                catch (const std::system_error& error)
+                {
+                    AICLI_LOG(Repo, Warning, << "Failed to start MSIX display name worker: " << error.what());
+                }
+            }
+            readNames();
         }
 
         // Populates the index with the entries from MSIX.
@@ -123,18 +214,7 @@ namespace AppInstaller::Repository::Microsoft
                 return;
             }
 
-            // Reuse the same manifest object, as we will be setting the same values every time.
-            Manifest::Manifest manifest;
-            // Add one installer for storing the package family name.
-            manifest.Installers.emplace_back();
-            // Every package will have the same tags currently.
-            manifest.DefaultLocalization.Add<Manifest::Localization::Tags>({ "msix" });
-
-            // Fields in the index but not populated:
-            //  AppMoniker - Not sure what we would put.
-            //  Channel - We don't know this information here.
-            //  Commands - We could open the manifest and look for these eventually.
-            //  Tags - Not sure what else we could put in here.
+            std::vector<MSIXEntry> entries;
             for (const auto& package : packages)
             {
                 // System packages are part of the OS, and cannot be managed by the user.
@@ -146,63 +226,50 @@ namespace AppInstaller::Repository::Microsoft
                 }
 
                 auto packageId = package.Id();
-                Utility::NormalizedString fullName = Utility::ConvertToUTF8(packageId.FullName());
-                Utility::NormalizedString familyName = Utility::ConvertToUTF8(packageId.FamilyName());
-
-                manifest.Id = "MSIX\\" + fullName;
-
-                // Get version
-                std::ostringstream strstr;
                 auto packageVersion = packageId.Version();
-                strstr << packageVersion.Major << '.' << packageVersion.Minor << '.' << packageVersion.Build << '.' << packageVersion.Revision;
+                std::ostringstream version;
+                version << packageVersion.Major << '.' << packageVersion.Minor << '.' << packageVersion.Build << '.' << packageVersion.Revision;
 
-                manifest.Version = strstr.str();
-
-                // Determine package name
-                bool isPackageNameSet = false;
-
-                // Look for the name in the cache data first
+                MSIXEntry entry{ package, "MSIX\\" + Utility::ConvertToUTF8(packageId.FullName()), version.str() };
                 if (cacheData)
                 {
-                    std::optional<std::string> cachedName = GetCachedMSIXName(manifest.Id, manifest.Version, *cacheData);
-
-                    if (cachedName)
-                    {
-                        manifest.DefaultLocalization.Add<Manifest::Localization::PackageName>(cachedName.value());
-                        isPackageNameSet = true;
-                    }
+                    entry.Name = GetCachedMSIXName(entry.Id, entry.Version, *cacheData);
                 }
+                entries.emplace_back(std::move(entry));
+            }
 
-                // Attempt to get the DisplayName. Since this will retrieve the localized value, it has a chance to fail.
-                // Rather than completely skip this package in that case, we will simply fall back to using the package name below.
-                if (!isPackageNameSet && !Runtime::IsRunningAsSystem())
+            ReadMSIXDisplayNames(entries);
+
+            Manifest::Manifest manifest;
+            manifest.Installers.emplace_back();
+            manifest.DefaultLocalization.Add<Manifest::Localization::Tags>({ "msix" });
+
+            for (const auto& entry : entries)
+            {
+                const auto& package = entry.Package;
+                auto packageId = package.Id();
+                manifest.Id = entry.Id;
+                manifest.Version = entry.Version;
+
+                if (entry.DisplayNameError)
                 {
                     try
                     {
-                        auto displayName = Utility::ConvertToUTF8(package.DisplayName());
-                        if (!displayName.empty())
-                        {
-                            manifest.DefaultLocalization.Add<Manifest::Localization::PackageName>(displayName);
-                            isPackageNameSet = true;
-                        }
+                        std::rethrow_exception(entry.DisplayNameError);
                     }
                     catch (const winrt::hresult_error& hre)
                     {
                         AICLI_LOG(Repo, Warning, << "winrt::hresult_error[0x" << Logging::SetHRFormat << hre.code() << ": " <<
-                            Utility::ConvertToUTF8(hre.message()) << "] exception thrown when getting DisplayName for " << fullName);
+                            Utility::ConvertToUTF8(hre.message()) << "] exception thrown when getting DisplayName for " << entry.Id);
                     }
                     catch (...)
                     {
-                        AICLI_LOG(Repo, Warning, << "Unknown exception thrown when getting DisplayName for " << fullName);
+                        AICLI_LOG(Repo, Warning, << "Unknown exception thrown when getting DisplayName for " << entry.Id);
                     }
                 }
 
-                if (!isPackageNameSet)
-                {
-                    manifest.DefaultLocalization.Add<Manifest::Localization::PackageName>(Utility::ConvertToUTF8(packageId.Name()));
-                }
-
-                manifest.Installers[0].PackageFamilyName = familyName;
+                manifest.DefaultLocalization.Add<Manifest::Localization::PackageName>(entry.Name ? *entry.Name : Utility::NormalizedString{ Utility::ConvertToUTF8(packageId.Name()) });
+                manifest.Installers[0].PackageFamilyName = Utility::ConvertToUTF8(packageId.FamilyName());
 
                 // Use the full name as a unique key for the path
                 auto manifestId = index.AddManifest(manifest);
