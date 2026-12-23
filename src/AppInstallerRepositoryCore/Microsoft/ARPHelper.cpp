@@ -59,8 +59,8 @@ namespace AppInstaller::Repository::Microsoft
             return unpacked;
         }
 
-        // Gets a mapping from ProductCode to UpgradeCode for MSI packages.
-        std::map<std::string, std::string> GetUpgradeCodes()
+        // Keep partial results for the current scope, but only reuse a complete mapping.
+        bool ReadUpgradeCodes(std::map<std::string, std::string>& upgradeCodes)
         {
             // The UpgradeCode is not stored in the ARP registry keys, so we have to get it separately.
             // We could use MsiGetProductProperty or MsiGetProperty from the MSI API to query it,
@@ -75,7 +75,7 @@ namespace AppInstaller::Repository::Microsoft
             // but represented in an unusual way - see TryUnpackUpgradeCodeGuid()
 
             AICLI_LOG(Repo, Info, << "Reading MSI UpgradeCodes");
-            std::map<std::string, std::string> upgradeCodes;
+            upgradeCodes.clear();
 
             try
             {
@@ -84,6 +84,7 @@ namespace AppInstaller::Repository::Microsoft
 
                 if (upgradeCodesKey)
                 {
+                    bool complete = true;
                     for (const auto& upgradeCodeKeyRef : upgradeCodesKey)
                     {
                         std::string keyName;
@@ -105,13 +106,18 @@ namespace AppInstaller::Repository::Microsoft
                                 }
                             }
                         }
-                        CATCH_LOG_MSG("Failed to read upgrade code: %hs", keyName.c_str());
+                        catch (...)
+                        {
+                            LOG_CAUGHT_EXCEPTION_MSG("Failed to read upgrade code: %hs", keyName.c_str());
+                            complete = false;
+                        }
                     }
+                    return complete;
                 }
             }
             CATCH_LOG_MSG("Failed to read upgrade codes.");
 
-            return upgradeCodes;
+            return false;
         }
     }
 
@@ -368,17 +374,30 @@ namespace AppInstaller::Repository::Microsoft
         }
     }
 
-    void ARPHelper::PopulateIndexFromARP(SQLiteIndex& index, Manifest::ScopeEnum scope) const
+    void ARPHelper::PopulateIndexFromARP(SQLiteIndex& index, Manifest::ScopeEnum requestedScope) const
     {
-        auto upgradeCodes = GetUpgradeCodes();
-
-        for (auto architecture : Utility::GetApplicableArchitectures())
+        std::map<std::string, std::string> upgradeCodes;
+        bool haveCompleteUpgradeCodes = false;
+        for (auto scope : { Manifest::ScopeEnum::Machine, Manifest::ScopeEnum::User })
         {
-            Registry::Key arpRootKey = GetARPKey(scope, architecture);
-
-            if (arpRootKey)
+            if (requestedScope != Manifest::ScopeEnum::Unknown && requestedScope != scope)
             {
-                PopulateIndexFromKey(index, arpRootKey, Manifest::ScopeToString(scope), Utility::ToString(architecture), upgradeCodes);
+                continue;
+            }
+
+            if (!haveCompleteUpgradeCodes)
+            {
+                haveCompleteUpgradeCodes = ReadUpgradeCodes(upgradeCodes);
+            }
+
+            for (auto architecture : Utility::GetApplicableArchitectures())
+            {
+                Registry::Key arpRootKey = GetARPKey(scope, architecture);
+
+                if (arpRootKey)
+                {
+                    PopulateIndexFromKey(index, arpRootKey, Manifest::ScopeToString(scope), Utility::ToString(architecture), upgradeCodes);
+                }
             }
         }
     }

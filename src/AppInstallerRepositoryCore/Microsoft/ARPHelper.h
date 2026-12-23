@@ -86,9 +86,8 @@ namespace AppInstaller::Repository::Microsoft
         // Reads a value and adds it to the metadata if it exists.
         void AddMetadataIfPresent(const Registry::Key& key, const std::wstring& name, SQLiteIndex& index, SQLiteIndex::IdType manifestId, PackageVersionMetadata metadata) const;
 
-        // Populates the index with the ARP entries from the given scope (machine/user).
-        // Handles all of the architectures for the given scope.
-        void PopulateIndexFromARP(SQLiteIndex& index, Manifest::ScopeEnum scope) const;
+        // Populates the index for all applicable architectures. Unknown includes both scopes.
+        void PopulateIndexFromARP(SQLiteIndex& index, Manifest::ScopeEnum requestedScope) const;
 
         // Populates the index with the ARP entries from the given key.
         // This entry point is primarily to allow unit tests to operate of arbitrary keys;
