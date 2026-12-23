@@ -19,6 +19,7 @@ namespace AppInstaller::CLI::Workflow
     using namespace AppInstaller::Repository;
     using namespace AppInstaller::Utility;
     using namespace AppInstaller::Settings;
+    using namespace std::string_literals;
     using namespace std::string_view_literals;
 
     namespace
@@ -36,7 +37,7 @@ namespace AppInstaller::CLI::Workflow
             const auto& manifest = context.Get<Execution::Data::Manifest>();
 
             std::filesystem::path tempInstallerPath = Runtime::GetPathTo(Runtime::PathName::Temp);
-            tempInstallerPath /= Utility::ConvertToUTF16(manifest.Id + '.' + manifest.Version);
+            tempInstallerPath /= GetPathPart(manifest);
 
             std::filesystem::create_directories(tempInstallerPath);
 
@@ -44,7 +45,7 @@ namespace AppInstaller::CLI::Workflow
         }
 
         // Get the file extension to be used for the installer file.
-        std::wstring_view GetInstallerFileExtension(Execution::Context& context)
+        std::wstring GetInstallerFileExtension(Execution::Context& context)
         {
             const auto& installer = context.Get<Execution::Data::Installer>();
             switch (installer->BaseInstallerType)
@@ -54,21 +55,21 @@ namespace AppInstaller::CLI::Workflow
             case InstallerTypeEnum::Inno:
             case InstallerTypeEnum::Nullsoft:
             case InstallerTypeEnum::Portable:
-                return L".exe"sv;
+                return L".exe"s;
             case InstallerTypeEnum::Msi:
             case InstallerTypeEnum::Wix:
-                return L".msi"sv;
+                return L".msi"s;
             case InstallerTypeEnum::Msix:
                 // Note: We may need to distinguish between .msix and .msixbundle in the future.
-                return L".msix"sv;
+                return L".msix"s;
             case InstallerTypeEnum::Zip:
-                return L".zip"sv;
+                return L".zip"s;
             case InstallerTypeEnum::Font:
                 {
-                    const auto& fileName = GetFileNameFromURI(installer->Url);
+                    std::filesystem::path fileName = GetFileNameFromURI(installer->Url);
                     if (fileName.has_extension())
                     {
-                        return fileName.extension().c_str();
+                        return fileName.extension().wstring();
                     }
                     else
                     {
@@ -91,7 +92,7 @@ namespace AppInstaller::CLI::Workflow
         {
             // Get file name from download URI
             std::filesystem::path filename = GetFileNameFromURI(context.Get<Execution::Data::Installer>()->Url);
-            std::wstring_view installerExtension = GetInstallerFileExtension(context);
+            std::wstring installerExtension = GetInstallerFileExtension(context);
 
             // Assuming that we find a safe stem value in the URI, use it.
             // This should be extremely common, but just in case fall back to the older name style.
@@ -542,10 +543,11 @@ namespace AppInstaller::CLI::Workflow
     {
         const auto& [expectedHash, downloadResult] = context.Get<Execution::Data::DownloadHashInfo>();
 
-        if (!std::equal(
+        if (downloadResult.Sha256Hash.empty() || !std::equal(
+            downloadResult.Sha256Hash.begin(),
+            downloadResult.Sha256Hash.end(),
             expectedHash.begin(),
-            expectedHash.end(),
-            downloadResult.Sha256Hash.begin()))
+            expectedHash.end()))
         {
             bool overrideHashMismatch = context.Args.Contains(Execution::Args::Type::HashOverride);
 
@@ -749,12 +751,7 @@ namespace AppInstaller::CLI::Workflow
             }
 
             const auto& manifest = context.Get<Execution::Data::Manifest>();
-            std::string packageDownloadFolderName = manifest.Id;
-            if (!Utility::Version{ manifest.Version }.IsUnknown())
-            {
-                packageDownloadFolderName += '_' + manifest.Version;
-            }
-            context.Add<Execution::Data::DownloadDirectory>(downloadsDirectory / Utility::ConvertToUTF16(packageDownloadFolderName));
+            context.Add<Execution::Data::DownloadDirectory>(downloadsDirectory / GetPathPart(manifest, '_', PathPartVersionStrategy::DropUnknownVersion));
         }
     }
 

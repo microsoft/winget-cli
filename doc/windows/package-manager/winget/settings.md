@@ -88,13 +88,35 @@ The `scope` behavior affects the choice between installing a package for the cur
 
 #### Locale
 
-The `locale` behavior affects the choice of installer based on installer locale. The matching parameter is `--locale`, and uses bcp47 language tag.
+The `locale` behavior affects the choice of installer based on installer locale. The matching parameter is `--locale`, and uses a BCP 47 language tag. Both regional tags such as `en-US` and language-only tags such as `en` are supported. A language-only preference can match an available regional installer locale for the user's language.
 
 ```json
     "installBehavior": {
         "preferences": {
             "locale": [ "en-US", "fr-FR" ]
         }
+    },
+```
+
+### Output
+
+The `output` settings affect winget interface output behavior.
+
+#### locale
+
+The `locale` setting selects winget interface language using a supported locale value. If not specified, winget uses the default Windows resource resolution behavior for the current process.
+
+Supported values: `en-US`, `de-DE`, `es-ES`, `fr-FR`, `it-IT`, `ja-JP`, `ko-KR`, `pt-BR`, `ru-RU`, `zh-CN`, `zh-TW`.
+
+> [!NOTE]
+> This setting only affects winget interface strings and does not affect package metadata localization, installer locale selection, or package-wide language settings.
+
+> [!NOTE]
+> The `--output-locale` argument overrides this setting for a single invocation and accepts the same supported values.
+
+```json
+    "output": {
+        "locale": "en-US"
     },
 ```
 
@@ -133,4 +155,3 @@ The `downloader` setting controls which code is used when downloading packages. 
 ## Enabling Experimental features
 
 To discover which experimental features are available, go to [https://aka.ms/winget-settings](https://aka.ms/winget-settings) where you can see the experimental features available to you.
-

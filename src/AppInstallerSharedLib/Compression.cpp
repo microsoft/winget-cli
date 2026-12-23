@@ -55,18 +55,24 @@ namespace AppInstaller::Compression
 
     std::vector<uint8_t> Decompressor::Decompress(const std::vector<uint8_t>& data)
     {
+        return Decompress(data.data(), data.size());
+    }
+
+    std::vector<uint8_t> Decompressor::Decompress(const uint8_t* data, size_t size)
+    {
         std::vector<uint8_t> result;
 
-        if (!data.empty())
+        if (size)
         {
+            THROW_HR_IF_NULL(E_INVALIDARG, data);
             SIZE_T decompressedBufferSize = 0;
-            THROW_HR_IF(E_UNEXPECTED, ::Decompress(m_decompressor.get(), data.data(), data.size(), nullptr, 0, &decompressedBufferSize));
+            THROW_HR_IF(E_UNEXPECTED, ::Decompress(m_decompressor.get(), data, size, nullptr, 0, &decompressedBufferSize));
             THROW_LAST_ERROR_IF(GetLastError() != ERROR_INSUFFICIENT_BUFFER);
 
             result.resize(decompressedBufferSize);
 
             SIZE_T decompressedDataSize = 0;
-            THROW_IF_WIN32_BOOL_FALSE(::Decompress(m_decompressor.get(), data.data(), data.size(), &result[0], result.size(), &decompressedDataSize));
+            THROW_IF_WIN32_BOOL_FALSE(::Decompress(m_decompressor.get(), data, size, result.data(), result.size(), &decompressedDataSize));
 
             result.resize(decompressedDataSize);
         }

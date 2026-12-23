@@ -12,10 +12,10 @@
 #include <winget/ManifestComparator.h>
 #include <winget/FileCache.h>
 #include <winget/ExperimentalFeature.h>
+#include <winget/Hash.h>
 #include <winget/ManifestYamlParser.h>
 #include <winget/Pin.h>
 #include <winget/PinningData.h>
-#include <AppInstallerSHA256.h>
 #include <winget/Runtime.h>
 #include <winget/PackageVersionSelection.h>
 #include <winget/IconExtraction.h>
@@ -35,7 +35,8 @@ namespace AppInstaller::CLI::Workflow
     {
         std::string GetMatchCriteriaDescriptor(const ResultMatch& match)
         {
-            if (match.MatchCriteria.Field != PackageMatchField::Id && match.MatchCriteria.Field != PackageMatchField::Name)
+            if (match.MatchCriteria.Field != PackageMatchField::Id && match.MatchCriteria.Field != PackageMatchField::Name &&
+                match.MatchCriteria.Field != PackageMatchField::NormalizedName)
             {
                 std::string result{ ToString(match.MatchCriteria.Field) };
                 result += ": ";
@@ -46,6 +47,66 @@ namespace AppInstaller::CLI::Workflow
             {
                 return {};
             }
+        }
+
+        struct PackageMatchTable
+        {
+            Execution::TableOutputBase Table;
+            std::vector<size_t> MatchIndices;
+        };
+
+        PackageMatchTable GetMultiplePackageFoundResultTable(Execution::Context& context, bool showSource)
+        {
+            const auto& matches = context.Get<Execution::Data::SearchResult>().Matches;
+            const SortParameters params(context);
+            const SortField mask = ComputeSortFieldMask(params.Fields);
+            std::vector<Resource::LocString> header{ Resource::String::SearchName, Resource::String::SearchId };
+            if (showSource)
+            {
+                header.emplace_back(Resource::String::SearchSource);
+            }
+            PackageMatchTable result{ Execution::TableOutputBase{ context.Reporter, std::move(header) }, {} };
+            std::vector<std::vector<std::string>> lines;
+            std::vector<SortablePackageEntry> entries;
+            lines.reserve(matches.size());
+            entries.reserve(matches.size());
+
+            for (size_t i = 0; i < matches.size(); ++i)
+            {
+                const auto& match = matches[i];
+                auto name = match.Package->GetProperty(PackageProperty::Name);
+                auto id = match.Package->GetProperty(PackageProperty::Id);
+                std::string sourceName;
+                if (showSource)
+                {
+                    auto available = match.Package->GetAvailable();
+                    if (!available.empty())
+                    {
+                        auto source = available[0]->GetSource();
+                        if (source)
+                        {
+                            sourceName = source.GetDetails().Name;
+                        }
+                    }
+                }
+
+                entries.emplace_back(i, name.get(), id.get(), "", "", sourceName, mask, GetMatchCriteriaSortKey(match.MatchCriteria));
+                std::vector<std::string> line{ std::move(name).get(), std::move(id).get() };
+                if (showSource)
+                {
+                    line.emplace_back(std::move(sourceName));
+                }
+                lines.emplace_back(std::move(line));
+            }
+
+            SortEntries(entries, params);
+            result.MatchIndices.reserve(entries.size());
+            for (const auto& entry : entries)
+            {
+                result.Table.OutputLine(std::move(lines[entry.OriginalIndex]));
+                result.MatchIndices.emplace_back(entry.OriginalIndex);
+            }
+            return result;
         }
 
         void ReportIdentity(
@@ -323,8 +384,10 @@ namespace AppInstaller::CLI::Workflow
                 std::shared_ptr<ICompositePackage> package,
                 std::shared_ptr<IPackageVersion> installedVersion,
                 const Utility::LocIndString& availableVersion,
-                const Utility::LocIndString& source)
-                : Package(std::move(package)), InstalledPackageVersion(std::move(installedVersion)), AvailableVersion(availableVersion), Source(source)
+                const Utility::LocIndString& source,
+                const PackageMatchFilter& matchCriteria)
+                : Package(std::move(package)), InstalledPackageVersion(std::move(installedVersion)), AvailableVersion(availableVersion), Source(source),
+                RelevanceKey(GetMatchCriteriaSortKey(matchCriteria))
             {
                 Name = InstalledPackageVersion->GetProperty(PackageVersionProperty::Name);
                 Id = Package->GetProperty(PackageProperty::Id);
@@ -339,6 +402,7 @@ namespace AppInstaller::CLI::Workflow
             Utility::LocIndString InstalledVersion;
             Utility::LocIndString AvailableVersion;
             Utility::LocIndString Source;
+            MatchCriteriaSortKey RelevanceKey;
         };
 
         void OutputInstalledPackagesTable(Execution::Context& context, std::vector<InstalledPackagesTableLine>& lines)
@@ -461,8 +525,6 @@ namespace AppInstaller::CLI::Workflow
             }
         }
 
-        // Sorts a vector of InstalledPackagesTableLine according to the user's sort preferences.
-        // Resolution order: CLI args (--sort) > settings (output.sortOrder) > query-aware default.
         void SortInstalledPackagesTableLines(Execution::Context& context, std::vector<InstalledPackagesTableLine>& lines)
         {
             if (lines.size() <= 1)
@@ -470,15 +532,7 @@ namespace AppInstaller::CLI::Workflow
                 return;
             }
 
-            const SortParameters params(context);
-
-            // Not strictly required — SortBy handles this internally — but avoids
-            // constructing the SortablePackageEntry vector when no sorting is needed.
-            if (!params.ShouldSort)
-            {
-                return;
-            }
-
+            const SortParameters params(context, SortParameters::DefaultOrder::NameWithoutQuery);
             const SortField mask = ComputeSortFieldMask(params.Fields);
             SortBy(lines,
                 [mask](const InstalledPackagesTableLine& line, size_t index) {
@@ -489,7 +543,8 @@ namespace AppInstaller::CLI::Workflow
                         line.InstalledVersion.get(),
                         line.AvailableVersion.get(),
                         line.Source.get(),
-                        mask);
+                        mask,
+                        line.RelevanceKey);
                 },
                 params);
         }
@@ -892,9 +947,10 @@ namespace AppInstaller::CLI::Workflow
         {
             std::string_view query = args.GetArg(Execution::Args::Type::Query);
 
-            // Regardless of match type, always use an exact match for the system reference strings.
+            // Package family names use folded exact matching in the local index. Product codes
+            // must be case-insensitive for REST sources, which may preserve manifest casing.
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::PackageFamilyName, MatchType::Exact, query));
-            searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::ProductCode, MatchType::Exact, query));
+            searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::ProductCode, MatchType::CaseInsensitive, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Id, matchType, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Name, matchType, query));
             searchRequest.Inclusions.emplace_back(PackageMatchFilter(PackageMatchField::Moniker, matchType, query));
@@ -973,7 +1029,32 @@ namespace AppInstaller::CLI::Workflow
     {
         auto& searchResult = context.Get<Execution::Data::SearchResult>();
 
+        struct SearchResultLine
+        {
+            const ResultMatch* Match;
+            std::shared_ptr<IPackageVersion> Version;
+        };
+        std::vector<SearchResultLine> lines;
+        lines.reserve(searchResult.Matches.size());
+        for (const auto& match : searchResult.Matches)
+        {
+            lines.push_back({ &match, GetAllAvailableVersions(match.Package)->GetLatestVersion() });
+        }
+
         bool sourceIsComposite = context.Get<Execution::Data::Source>().IsComposite();
+        const SortParameters params(context);
+        const SortField mask = ComputeSortFieldMask(params.Fields);
+        SortBy(lines,
+            [mask, sourceIsComposite](const SearchResultLine& line, size_t index)
+            {
+                return SortablePackageEntry(index,
+                    line.Version->GetProperty(PackageVersionProperty::Name).get(),
+                    line.Version->GetProperty(PackageVersionProperty::Id).get(),
+                    line.Version->GetProperty(PackageVersionProperty::Version).get(),
+                    "", sourceIsComposite ? line.Version->GetProperty(PackageVersionProperty::SourceName).get() : "",
+                    mask, GetMatchCriteriaSortKey(line.Match->MatchCriteria));
+            }, params);
+
         Execution::TableOutput<5> table(context.Reporter,
             {
                 Resource::String::SearchName,
@@ -983,16 +1064,14 @@ namespace AppInstaller::CLI::Workflow
                 Resource::String::SearchSource
             });
 
-        for (size_t i = 0; i < searchResult.Matches.size(); ++i)
+        for (const auto& line : lines)
         {
-            auto latestVersion = GetAllAvailableVersions(searchResult.Matches[i].Package)->GetLatestVersion();
-
             table.OutputLine({
-                latestVersion->GetProperty(PackageVersionProperty::Name),
-                latestVersion->GetProperty(PackageVersionProperty::Id),
-                latestVersion->GetProperty(PackageVersionProperty::Version),
-                GetMatchCriteriaDescriptor(searchResult.Matches[i]),
-                sourceIsComposite ? static_cast<std::string>(latestVersion->GetProperty(PackageVersionProperty::SourceName)) : ""s
+                line.Version->GetProperty(PackageVersionProperty::Name),
+                line.Version->GetProperty(PackageVersionProperty::Id),
+                line.Version->GetProperty(PackageVersionProperty::Version),
+                GetMatchCriteriaDescriptor(*line.Match),
+                sourceIsComposite ? static_cast<std::string>(line.Version->GetProperty(PackageVersionProperty::SourceName)) : ""s
                 });
         }
 
@@ -1043,81 +1122,17 @@ namespace AppInstaller::CLI::Workflow
                     else
                     {
                         context.Reporter.Info() << std::endl << Resource::String::SearchFailureErrorListMatches << std::endl;
-                        context << ReportMultiplePackageFoundResultWithSource;
+                        auto candidates = GetMultiplePackageFoundResultTable(context, true);
+                        candidates.Table.Complete();
+                        if (searchResult.Truncated)
+                        {
+                            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
+                        }
                     }
                 }
 
                 context.SetTerminationHR(overallHR);
             }
-        }
-    }
-
-    void ReportMultiplePackageFoundResult(Execution::Context& context)
-    {
-        auto& searchResult = context.Get<Execution::Data::SearchResult>();
-
-        Execution::TableOutput<2> table(context.Reporter,
-            {
-                Resource::String::SearchName,
-                Resource::String::SearchId
-            });
-
-        for (size_t i = 0; i < searchResult.Matches.size(); ++i)
-        {
-            auto package = searchResult.Matches[i].Package;
-
-            table.OutputLine({
-                package->GetProperty(PackageProperty::Name),
-                package->GetProperty(PackageProperty::Id)
-                });
-        }
-
-        table.Complete();
-
-        if (searchResult.Truncated)
-        {
-            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
-        }
-    }
-
-    void ReportMultiplePackageFoundResultWithSource(Execution::Context& context)
-    {
-        auto& searchResult = context.Get<Execution::Data::SearchResult>();
-
-        Execution::TableOutput<3> table(context.Reporter,
-            {
-                Resource::String::SearchName,
-                Resource::String::SearchId,
-                Resource::String::SearchSource
-            });
-
-        for (size_t i = 0; i < searchResult.Matches.size(); ++i)
-        {
-            auto package = searchResult.Matches[i].Package;
-
-            std::string sourceName;
-            auto available = package->GetAvailable();
-            if (!available.empty())
-            {
-                auto source = available[0]->GetSource();
-                if (source)
-                {
-                    sourceName = source.GetDetails().Name;
-                }
-            }
-
-            table.OutputLine({
-                package->GetProperty(PackageProperty::Name),
-                package->GetProperty(PackageProperty::Id),
-                std::move(sourceName)
-                });
-        }
-
-        table.Complete();
-
-        if (searchResult.Truncated)
-        {
-            context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
         }
     }
 
@@ -1136,6 +1151,7 @@ namespace AppInstaller::CLI::Workflow
         // ensure that the count is 0 when using the arguments.
         int packagesWithUnknownVersionSkipped = 0;
         int packagesWithUserPinsSkipped = 0;
+        const bool ignoreUnknown = context.Args.Contains(Execution::Args::Type::IgnoreUnknown);
 
         auto &source = context.Get<Execution::Data::Source>();
         bool shouldShowSource = source.IsComposite() && source.GetAvailableSources().size() > 1;
@@ -1243,7 +1259,8 @@ namespace AppInstaller::CLI::Workflow
                          match.Package,
                          installedVersion,
                          availableVersion,
-                         shouldShowSource ? sourceName : Utility::LocIndString()
+                         shouldShowSource ? sourceName : Utility::LocIndString(),
+                         match.MatchCriteria
                     );
 
                     auto pinnedState = ConvertToPinTypeEnum(installedVersion->GetMetadata()[PackageVersionMetadata::PinnedState]);
@@ -1267,7 +1284,36 @@ namespace AppInstaller::CLI::Workflow
 
         if (lines.empty())
         {
-            context.Reporter.Info() << Resource::String::NoInstalledPackageFound << std::endl;
+            if (m_onlyShowUpgrades)
+            {
+                if (linesForExplicitUpgrade.empty() && linesForPins.empty() && (packagesWithUnknownVersionSkipped == 0 || ignoreUnknown) && packagesWithUserPinsSkipped == 0)
+                {
+                    bool hasPackageFilter =
+                        context.Args.Contains(Execution::Args::Type::Query) ||
+                        context.Args.Contains(Execution::Args::Type::Id) ||
+                        context.Args.Contains(Execution::Args::Type::Name) ||
+                        context.Args.Contains(Execution::Args::Type::Moniker) ||
+                        context.Args.Contains(Execution::Args::Type::Tag) ||
+                        context.Args.Contains(Execution::Args::Type::Command);
+
+                    if (packagesWithUnknownVersionSkipped > 0)
+                    {
+                        context.Reporter.Info() << Resource::String::UpdateNotApplicable << std::endl;
+                    }
+                    else if (hasPackageFilter)
+                    {
+                        context.Reporter.Info() << Resource::String::UpdateNoPackagesFound << std::endl;
+                    }
+                    else
+                    {
+                        context.Reporter.Info() << Resource::String::NoPackagesNeedUpdate << std::endl;
+                    }
+                }
+            }
+            else
+            {
+                context.Reporter.Info() << Resource::String::NoInstalledPackageFound << std::endl;
+            }
         }
         else
         {
@@ -1299,7 +1345,10 @@ namespace AppInstaller::CLI::Workflow
             if (packagesWithUnknownVersionSkipped > 0)
             {
                 AICLI_LOG(CLI, Info, << packagesWithUnknownVersionSkipped << " package(s) skipped due to unknown installed version");
-                context.Reporter.Info() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << std::endl;
+                if (!ignoreUnknown)
+                {
+                    context.Reporter.Info() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << std::endl;
+                }
             }
 
             if (packagesWithUserPinsSkipped > 0)
@@ -1358,8 +1407,7 @@ namespace AppInstaller::CLI::Workflow
                 m_operationType == OperationType::Repair || m_operationType == OperationType::Export;
 
             // Try limiting results to highest priority sources
-            if (searchResult.Matches.size() > 1 && !operationTargetsInstalled &&
-                ExperimentalFeature::IsEnabled(ExperimentalFeature::Feature::SourcePriority))
+            if (searchResult.Matches.size() > 1 && !operationTargetsInstalled)
             {
                 // Find the set of matches that have the highest priority
                 std::vector<ResultMatch> highestPriorityMatches;
@@ -1397,25 +1445,46 @@ namespace AppInstaller::CLI::Workflow
                 }
             }
 
+            size_t selectedIndex = 0;
             if (searchResult.Matches.size() > 1)
             {
                 Logging::Telemetry().LogMultiAppMatch();
 
-                if (operationTargetsInstalled)
+                auto candidates = GetMultiplePackageFoundResultTable(context, !operationTargetsInstalled);
+                auto& table = candidates.Table;
+                bool selectionSupported = m_selectionBehavior == PackageSelectionBehavior::Prompt &&
+                    Settings::ExperimentalFeature::IsEnabled(Settings::ExperimentalFeature::Feature::InteractivePackageSelection);
+                std::optional<size_t> selection;
+                if (selectionSupported && !searchResult.Truncated)
                 {
-                    context.Reporter.Warn() << Resource::String::MultipleInstalledPackagesFound << std::endl;
-                    context << ReportMultiplePackageFoundResult;
+                    context << PromptForSelection(table, Resource::String::PackageSelectionTitle);
+                    AICLI_RETURN_IF_TERMINATED(context);
+                    selection = context.Get<Execution::Data::SelectedIndex>();
+                }
+
+                if (selection)
+                {
+                    selectedIndex = candidates.MatchIndices.at(*selection);
+                    auto package = searchResult.Matches[selectedIndex].Package;
+                    context.Reporter.Info() << Resource::String::PackageSelectionSelected(package->GetProperty(PackageProperty::Name),
+                        package->GetProperty(PackageProperty::Id)) << std::endl;
                 }
                 else
                 {
-                    context.Reporter.Warn() << Resource::String::MultiplePackagesFound << std::endl;
-                    context << ReportMultiplePackageFoundResultWithSource;
+                    context.Reporter.Warn() << (operationTargetsInstalled ? Resource::String::MultipleInstalledPackagesFound :
+                        Resource::String::MultiplePackagesFound) << std::endl;
+                    table.Complete();
+                    if (searchResult.Truncated)
+                    {
+                        context.Reporter.Info() << '<' << Resource::String::SearchTruncated << '>' << std::endl;
+                    }
+                    context.Reporter.Info() << (m_operationType == OperationType::Export ?
+                        Resource::String::PackageSelectionRefineForExport : Resource::String::PackageSelectionRefine) << std::endl;
+                    AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_MULTIPLE_APPLICATIONS_FOUND);
                 }
-
-                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_MULTIPLE_APPLICATIONS_FOUND);
             }
 
-            std::shared_ptr<ICompositePackage> package = searchResult.Matches.at(0).Package;
+            std::shared_ptr<ICompositePackage> package = searchResult.Matches.at(selectedIndex).Package;
             Logging::Telemetry().LogAppFound(package->GetProperty(PackageProperty::Name), package->GetProperty(PackageProperty::Id));
 
             context.Add<Execution::Data::Package>(std::move(package));
@@ -1710,6 +1779,30 @@ namespace AppInstaller::CLI::Workflow
         {
             context.Reporter.Error() << Resource::String::CommandRequiresAdmin;
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_COMMAND_REQUIRES_ADMIN);
+        }
+    }
+
+    void EnsureNotRunningWithNonDefaultFullToken(Execution::Context& context)
+    {
+        if (Runtime::IsRunningWithNonDefaultFullToken())
+        {
+            Runtime::LogTokenDiagnostics();
+            context.Reporter.Error() << Resource::String::AdminContextActionProhibited << std::endl;
+            AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED);
+        }
+    }
+
+    void EnsureSupportForInstalledPackageOperation(Execution::Context& context)
+    {
+        const auto& installedVersion = context.Get<Execution::Data::InstalledPackageVersion>();
+        THROW_HR_IF(E_UNEXPECTED, !installedVersion);
+        auto metadata = installedVersion->GetMetadata();
+        const auto scope = Manifest::ConvertToScopeEnum(metadata[PackageVersionMetadata::InstalledScope]);
+        const auto installedType = Manifest::ConvertToInstallerTypeEnum(metadata[PackageVersionMetadata::InstalledType]);
+
+        if (scope == Manifest::ScopeEnum::User && Manifest::InstallerDataWritableUnelevatedForUserScope(installedType))
+        {
+            context << EnsureNotRunningWithNonDefaultFullToken;
         }
     }
 

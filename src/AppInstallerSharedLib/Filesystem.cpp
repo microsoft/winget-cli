@@ -370,11 +370,54 @@ namespace AppInstaller::Filesystem
         return (GetVolumeInformationFlags(path) & FILE_SUPPORTS_REPARSE_POINTS) != 0;
     }
 
+    bool PathEscapesBaseDirectory(const std::filesystem::path& relativePath)
+    {
+        // Root components include drive-relative paths.
+        if (relativePath.has_root_path())
+        {
+            return true;
+        }
+
+        auto resolvedPath = relativePath.lexically_normal();
+
+        if (!resolvedPath.empty() && *resolvedPath.begin() == "..")
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     bool PathEscapesBaseDirectory(std::string_view relativePath)
     {
-        // Normalize the path, then check if the first part is ".."
-        auto resolvedPath = std::filesystem::path{ relativePath }.lexically_normal();
-        return !resolvedPath.empty() && *resolvedPath.begin() == "..";
+        return PathEscapesBaseDirectory(std::filesystem::path{ Utility::ConvertToUTF16(relativePath) });
+    }
+
+    bool PathHasUnsuitableParts(const std::filesystem::path& relativePath)
+    {
+        for (const auto& part : relativePath)
+        {
+            if (part == "." || part == "..")
+            {
+                continue;
+            }
+
+            std::string name = part.u8string();
+
+            try
+            {
+                if (Utility::MakeSuitablePathPart(name) != name)
+                {
+                    return true;
+                }
+            }
+            catch (...)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Complicated rename algorithm due to somewhat arbitrary failures.
@@ -437,6 +480,31 @@ namespace AppInstaller::Filesystem
         // Create a copy of the file; the installer will be left in the temp directory afterward
         // but it is better to succeed the operation and leave a file around than to fail.
         std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing);
+    }
+
+    bool CreateHardlink(const std::filesystem::path& target, const std::filesystem::path& link)
+    {
+        try
+        {
+            std::filesystem::create_hard_link(target, link);
+            AICLI_LOG(Core, Info, << "Hardlink created successfully from " << target << " to " << link);
+            return true;
+        }
+        catch (const std::filesystem::filesystem_error& e)
+        {
+            AICLI_LOG(Core, Info, << "Hardlink not supported or creation failed: " << e.what());
+            return false;
+        }
+        catch (const std::exception& e)
+        {
+            AICLI_LOG(Core, Info, << "Hardlink creation failed: " << e.what());
+            return false;
+        }
+        catch (...)
+        {
+            AICLI_LOG(Core, Info, << "Hardlink creation failed with unknown error");
+            return false;
+        }
     }
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
@@ -562,8 +630,23 @@ namespace AppInstaller::Filesystem
         return knownFolder.get();
     }
 
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static bool* s_IsSameVolume_TestHook_Override = nullptr;
+
+    void TestHook_SetIsSameVolume_Override(bool* result)
+    {
+        s_IsSameVolume_TestHook_Override = result;
+    }
+#endif
+
     bool IsSameVolume(const std::filesystem::path& path1, const std::filesystem::path& path2)
     {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        if (s_IsSameVolume_TestHook_Override)
+        {
+            return *s_IsSameVolume_TestHook_Override;
+        }
+#endif
         WCHAR volumeName1[MAX_PATH];
         WCHAR volumeName2[MAX_PATH];
 

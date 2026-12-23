@@ -4,6 +4,7 @@
 #include <winrt/Windows.ApplicationModel.Resources.h>
 
 #include <string>
+#include <cstdint>
 #include <optional>
 #include <vector>
 #include "AppInstallerStrings.h"
@@ -87,6 +88,10 @@ namespace AppInstaller
         std::pair<const BYTE*, size_t> GetResourceAsBytes(int resourceName, int resourceType);
         std::pair<const BYTE*, size_t> GetResourceAsBytes(PCWSTR resourceName, PCWSTR resourceType);
 
+        // Decompress an MSZIP buffer-mode resource into owned storage.
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(int resourceName, int resourceType);
+        std::vector<uint8_t> GetResourceAsDecompressedBytes(PCWSTR resourceName, PCWSTR resourceType);
+
         // A localized string
         struct LocString : public Utility::LocIndString
         {
@@ -101,6 +106,10 @@ namespace AppInstaller
             LocString(LocString&&) = default;
             LocString& operator=(LocString&&) = default;
         };
+
+        // Sets the language override used to resolve winget interface strings.
+        // An empty value clears the override and restores default resource resolution.
+        bool SetLanguageOverride(std::string_view localeTag);
     }
 
     namespace StringResource
@@ -146,4 +155,3 @@ namespace AppInstaller
         return Utility::LocIndString{ Utility::Format(Resolve(), std::forward<T>(args)...) };
     }
 }
-

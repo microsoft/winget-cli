@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
+#include <wininet.h>
 #include "Public/AppInstallerErrors.h"
 #include "Public/AppInstallerLogging.h"
 #include "Public/AppInstallerStrings.h"
@@ -212,7 +213,7 @@ namespace AppInstaller
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_REPAIR_NOT_APPLICABLE, "Repair operation is not applicable."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_EXEC_REPAIR_FAILED, "Repair operation failed."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_REPAIR_NOT_SUPPORTED, "The installer technology in use doesn't support repair."),
-            WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_REPAIR_PROHIBITED, "Repair operations involving administrator privileges are not permitted on packages installed within the user scope."),
+            WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED, "This operation is not permitted from an elevated process because it uses data writable without administrator privileges. Try again from a non-administrator context."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_SQLITE_CONNECTION_TERMINATED, "The SQLite connection was terminated to prevent corruption."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_DISPLAYCATALOG_API_FAILED, "Failed to get Microsoft Store package catalog."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_NO_APPLICABLE_DISPLAYCATALOG_PACKAGE, "No applicable Microsoft Store package found from Microsoft Store package catalog."),
@@ -297,6 +298,7 @@ namespace AppInstaller
             WINGET_HRESULT_INFO(WINGET_CONFIG_ERROR_UNIT_IMPORT_MODULE_ADMIN, "Loading the module for the configuration unit failed because it requires administrator privileges to run."),
             WINGET_HRESULT_INFO(WINGET_CONFIG_ERROR_NOT_SUPPORTED_BY_PROCESSOR, "Operation is not supported by the configuration processor."),
             WINGET_HRESULT_INFO(WINGET_CONFIG_ERROR_PROCESSOR_HASH_MISMATCH, "The DSC processor hash provided does not match hash of the target file."),
+            WINGET_HRESULT_INFO(WINGET_CONFIG_ERROR_PROCESSOR_PATH_CHANGED, "The DSC processor path no longer refers to the file that was verified."),
 
             // Errors without the error bit set
             WINGET_HRESULT_INFO(WINGET_INSTALLED_STATUS_INSTALL_LOCATION_NOT_APPLICABLE, "The install location is not applicable."),
@@ -343,6 +345,50 @@ namespace AppInstaller
                 UnknownHResultInformation(hr).GetDescription();
         }
 
+        // WinINet errors are not present in the system message table.
+        std::optional<std::string> GetWinInetErrorMessage(int errorCode)
+        {
+            if (errorCode < ERROR_INTERNET_OUT_OF_HANDLES || errorCode > INTERNET_ERROR_LAST)
+            {
+                return std::nullopt;
+            }
+
+            wil::unique_hmodule module{ LoadLibraryExW(
+                L"wininet.dll", nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_SEARCH_SYSTEM32) };
+            if (!module)
+            {
+                return std::nullopt;
+            }
+
+            LPWSTR buffer = nullptr;
+            const DWORD messageLength = FormatMessageW(
+                FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS,
+                module.get(), errorCode, 0, reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
+            if (!messageLength)
+            {
+                return std::nullopt;
+            }
+
+            auto freeBuffer = wil::scope_exit([&]() { LocalFree(buffer); });
+            std::string message = Utility::ConvertToUTF8(std::wstring_view{ buffer, messageLength });
+            Utility::Trim(message);
+            return message.empty() ? std::nullopt : std::optional<std::string>{ std::move(message) };
+        }
+
+        std::string GetSystemErrorMessage(HRESULT hr)
+        {
+            if (HRESULT_FACILITY(hr) == FACILITY_WIN32)
+            {
+                auto winInetMessage = GetWinInetErrorMessage(HRESULT_CODE(hr));
+                if (winInetMessage)
+                {
+                    return std::move(winInetMessage).value();
+                }
+            }
+
+            return std::system_category().message(hr);
+        }
+
         void GetUserPresentableMessageForHR(std::ostringstream& strstr, HRESULT hr)
         {
             strstr << "0x" << Logging::SetHRFormat << hr << " : ";
@@ -361,7 +407,7 @@ namespace AppInstaller
                 }
                 else
                 {
-                    strstr << std::system_category().message(hr);
+                    strstr << GetSystemErrorMessage(hr);
                 }
             }
         }
@@ -437,7 +483,7 @@ namespace AppInstaller
             }
             else
             {
-                return Utility::LocIndString{ std::system_category().message(m_value) };
+                return Utility::LocIndString{ GetSystemErrorMessage(m_value) };
             }
         }
 

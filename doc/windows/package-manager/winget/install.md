@@ -51,11 +51,12 @@ The options allow you to customize the install experience to meet your needs.
 | **--force** | Override the installer hash check. |
 | **-a, --architecture** | Select the architecture |
 | **--installer-type** | Select the installer type |
-| **--locale** | Locale to use (BCP47 format) |
+| **--locale** | Locale to use (BCP 47 format, such as `en-US` or the language-only tag `en`) |
 | **--custom** | Arguments to be passed on to the installer in addition to the defaults |
 | **--ignore-security-hash** | Ignore the installer hash check failure |
 | **--skip-dependencies** | Skip processing package dependencies and Windows features |
 | **--ignore-local-archive-malware-scan** | Ignore the malware scan performed as part of installing an archive-type package from a local manifest |
+| **--ignore-unavailable** | Ignore unavailable packages when installing multiple packages; remaining packages continue to install |
 | **--dependency-source** | Find package dependencies using the specified source |
 | **--accept-package-agreements** | Accept all license agreements for packages |
 | **--no-upgrade** | Skip upgrade if an installed version already exists |

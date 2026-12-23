@@ -86,12 +86,7 @@ namespace Microsoft.WinGetSourceCreator
             string pathToSDK = SDKDetector.Instance.LatestSDKBinPath;
             string makeappxExecutable = Path.Combine(pathToSDK, "makeappx.exe");
             string args = $"unpack /nv /p \"{package}\" /d \"{outDir}\"";
-            Process p = new Process
-            {
-                StartInfo = new ProcessStartInfo(makeappxExecutable, args)
-            };
-            p.Start();
-            p.WaitForExit();
+            RunCommand(makeappxExecutable, args);
         }
 
         public static void PackWithMappingFile(string outputPackage, string mappingFile)
@@ -138,10 +133,15 @@ namespace Microsoft.WinGetSourceCreator
             }
             p.Start();
             p.WaitForExit();
+
+            if (p.ExitCode != 0)
+            {
+                throw new Exception($"Command failed with exit code {p.ExitCode}: {command}");
+            }
         }
 
         // If in the future we edit more elements, this should be a nice wrapper class.
-        public static void ModifyAppxManifestIdentity(string manifestFile, string? identityPublisher)
+        public static void ModifyAppxManifestIdentity(string manifestFile, string? identityPublisher, string? identityName = null, string? identityVersion = null)
         {
             if (!File.Exists(manifestFile))
             {
@@ -166,6 +166,26 @@ namespace Microsoft.WinGetSourceCreator
                     throw new NullReferenceException("Publisher attribute");
                 }
                 attr.Value = identityPublisher;
+            }
+
+            if (!string.IsNullOrEmpty(identityName))
+            {
+                var attr = identityNode.Attributes?["Name"];
+                if (attr == null)
+                {
+                    throw new NullReferenceException("Name attribute");
+                }
+                attr.Value = identityName;
+            }
+
+            if (!string.IsNullOrEmpty(identityVersion))
+            {
+                var attr = identityNode.Attributes?["Version"];
+                if (attr == null)
+                {
+                    throw new NullReferenceException("Version attribute");
+                }
+                attr.Value = identityVersion;
             }
 
             xmlDoc.Save(manifestFile);

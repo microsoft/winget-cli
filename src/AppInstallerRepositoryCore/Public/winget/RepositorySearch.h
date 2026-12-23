@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 
@@ -41,6 +42,7 @@ namespace AppInstaller::Repository
     {
         Id = 0,
         Name,
+        NormalizedName,
         Moniker,
         Command,
         Tag,
@@ -93,6 +95,14 @@ namespace AppInstaller::Repository
             }
         }
     };
+
+    using MatchCriteriaSortKey = std::pair<MatchType, PackageMatchField>;
+
+    // The relevance key orders match types first, then matched fields, by their declared preference.
+    inline MatchCriteriaSortKey GetMatchCriteriaSortKey(const PackageMatchFilter& criteria)
+    {
+        return { criteria.Type, criteria.Field };
+    }
 
     // The search purpose of the search request.
     enum class SearchPurpose
@@ -307,6 +317,13 @@ namespace AppInstaller::Repository
     // Maps the package multi-property value to its package version multi-property value for internal use.
     PackageVersionMultiProperty PackageMultiPropertyToPackageVersionMultiProperty(PackageMultiProperty property);
 
+    // A property of a package that contains rows of related values.
+    enum class PackageMatrixProperty
+    {
+        // Each row contains exactly two values: name, then publisher.
+        NormalizedNameAndPublisher,
+    };
+
     // To allow for runtime casting from IPackage to the specific types, this enum contains all of the IPackage implementations.
     enum class IPackageType
     {
@@ -345,6 +362,9 @@ namespace AppInstaller::Repository
 
         // Gets a property of this package that can have multiple values.
         virtual std::vector<Utility::LocIndString> GetMultiProperty(PackageMultiProperty property) const = 0;
+
+        // Gets rows of related values with columns defined by the matrix property.
+        virtual std::vector<std::vector<std::string>> GetMatrixProperty(PackageMatrixProperty property) const;
 
         // Gets the source that this package is from.
         virtual Source GetSource() const = 0;

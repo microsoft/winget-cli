@@ -21,7 +21,11 @@ Asn
 aspirational
 Authenticode
 AUTOLISTEN
+axhline
+axvline
+axvspan
 azureedge
+Bawa
 binlog
 binver
 bstr
@@ -43,6 +47,7 @@ COMMONDATA
 comparand
 conemu
 contoso
+cooldown
 COSTDEFERRED
 cotaskmem
 cpprest
@@ -77,8 +82,10 @@ distro
 dllmain
 dotnet
 downloaders
+dpi
 dsx
 DWORDLONG
+EApp
 emoji
 ENDDIALOG
 ensureandinsert
@@ -104,6 +111,7 @@ FAILIFTHERE
 fakeswitch
 FATALEXIT
 FIELDTAG
+figsize
 FILEFLAGS
 FILEFLAGSMASK
 FILEOS
@@ -114,6 +122,7 @@ florelis
 FLUSHEACHLINE
 fnt
 forcerestart
+fsum
 gdi
 genai
 HCCE
@@ -122,6 +131,7 @@ hcertstore
 HCRYPTMSG
 HGlobal
 HGLOBAL
+hardlinks
 HIDECANCEL
 hinternet
 HKCU
@@ -153,11 +163,14 @@ IPinning
 ipmo
 IPortable
 ISAPPROVEDFOROUTPUT
+isclose
+isfinite
 IUnknown
 JDKs
 langutil
 lastwritetime
 LCIDTo
+linestyle
 lnk
 LOGONLYONERROR
 LOGPATH
@@ -172,6 +185,7 @@ MAKEINTRESOURCE
 makemsix
 MANIFESTSCHEMA
 MANIFESTVERSION
+matplotlib
 mcp
 Memberwise
 meme
@@ -182,6 +196,7 @@ motw
 mrm
 msb
 msdata
+msftbot
 MSHCTX
 MSHLFLAGS
 msiexec
@@ -202,6 +217,7 @@ NNN
 NOCASE
 NOCLOSEPROCESS
 nodiscard
+nologo
 NOMINMAX
 nonexistentsetting
 norestart
@@ -210,6 +226,7 @@ normalizedpackagenameandpublisher
 notcontains
 NTAPI
 NTSTATUS
+nullability
 nullsoft
 nunit
 nupkg
@@ -230,6 +247,7 @@ Params
 params
 parentidx
 pathpart
+pathing
 Pathto
 PBYTE
 pch
@@ -271,6 +289,7 @@ rclsid
 REBOOTPROMPT
 Redistributable
 REFCLSID
+reinstaller
 removemanifest
 removepin
 removeportablefile
@@ -285,6 +304,8 @@ RESTAPI
 RESTARTAPPS
 resw
 resx
+retargeted
+retargeting
 rethrowing
 roadmap
 robuffer
@@ -295,6 +316,7 @@ ruleset
 runas
 runsettings
 SANITIZERS
+savefig
 Screenshot
 screenshots
 SCROLLVIEWER
@@ -343,6 +365,7 @@ subresource
 subselect
 substr
 SUPPRESSMSGBOXES
+suptitle
 SWIPECONTROL
 SYMED
 symlinktarget
@@ -361,7 +384,9 @@ testsettingname
 TEXTFORMAT
 TEXTINCLUDE
 threadpool
+tlog
 TOCTOU
+toolsets
 tpl
 TRACELOGGING
 triaged
@@ -436,7 +461,12 @@ wtypesbase
 Xamarin
 Xbox
 XElement
+xlabel
 Xlang
 XResource
 XTOKEN
 xunit
+whatif
+yaxis
+ylabel
+yticks

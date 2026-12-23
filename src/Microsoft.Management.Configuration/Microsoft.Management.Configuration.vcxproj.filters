@@ -162,9 +162,6 @@
     <ClCompile Include="FindUnitProcessorsOptions.cpp">
       <Filter>API Source</Filter>
     </ClCompile>
-    <ClCompile Include="ShutdownSynchronization.cpp">
-      <Filter>Internals</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -336,9 +333,6 @@
     <ClInclude Include="FindUnitProcessorsOptions.h">
       <Filter>API Headers</Filter>
     </ClInclude>
-    <ClInclude Include="ShutdownSynchronization.h">
-      <Filter>Internals</Filter>
-    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Midl Include="Microsoft.Management.Configuration.idl" />
@@ -382,5 +376,6 @@
   </ItemGroup>
   <ItemGroup>
     <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natvis" />
+    <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natstepfilter" />
   </ItemGroup>
 </Project>

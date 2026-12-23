@@ -25,6 +25,14 @@ namespace AppInstallerCLIE2ETests
         {
             // Due to its properties, this being present is problematic.
             TestCommon.RunAICLICommand("uninstall", DenyUpgradePackage);
+
+            // Portable packages installed by tests in this class. Force-uninstalling them after every
+            // test guards against leftover state (e.g. stale Links directory PATH entries) affecting
+            // subsequent tests, even if a test fails before it can clean up after itself.
+            TestCommon.RunAICLICommand("uninstall", Constants.PortableExePackageId);
+            TestCommon.RunAICLICommand("uninstall", "AppInstallerTest.TestZipInstallerWithPortable");
+            TestCommon.RunAICLICommand("uninstall", "AppInstallerTest.ZipPortable_PathSwitchToSymlink");
+            TestCommon.RunAICLICommand("uninstall", "AppInstallerTest.ZipPortable_SymlinkSwitchToPath");
         }
 
         /// <summary>
@@ -40,12 +48,12 @@ namespace AppInstallerCLIE2ETests
             commandAlias = fileName = "AppInstallerTestExeInstaller.exe";
 
             var result = TestCommon.RunAICLICommand("install", "AppInstallerTest.TestPortableExe -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("Successfully installed"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result2.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(Path.Combine(installDir, packageDirName), commandAlias, fileName, productCode, true);
         }
 
@@ -62,12 +70,12 @@ namespace AppInstallerCLIE2ETests
             commandAlias = fileName = "AppInstallerTestExeInstaller.exe";
 
             var result = TestCommon.RunAICLICommand("install", $"AppInstallerTest.TestPortableExe -v 1.0.0.0 -l {installDir}");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0 -l {installDir}");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("Successfully installed"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result2.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(installDir, commandAlias, fileName, productCode, true);
         }
 
@@ -81,8 +89,8 @@ namespace AppInstallerCLIE2ETests
             string productCode = packageId + "_" + Constants.TestSourceIdentifier;
 
             var installResult = TestCommon.RunAICLICommand("install", "AppInstallerTest.TestPortableExe -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, installResult.ExitCode);
-            Assert.True(installResult.StdOut.Contains("Successfully installed"));
+            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(installResult.StdOut, Does.Contain("Successfully installed"));
 
             // Modify packageId to cause mismatch.
             TestCommon.ModifyPortableARPEntryValue(productCode, Constants.WinGetPackageIdentifier, "testPackageId");
@@ -93,8 +101,8 @@ namespace AppInstallerCLIE2ETests
             TestCommon.ModifyPortableARPEntryValue(productCode, Constants.WinGetPackageIdentifier, packageId);
             TestCommon.RunAICLICommand("uninstall", $"--product-code {productCode}");
 
-            Assert.AreNotEqual(Constants.ErrorCode.S_OK, upgradeResult.ExitCode);
-            Assert.True(upgradeResult.StdOut.Contains("Portable package from a different source already exists"));
+            Assert.That(upgradeResult.ExitCode, Is.Not.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(upgradeResult.StdOut, Does.Contain("Portable package from a different source already exists"));
         }
 
         /// <summary>
@@ -110,16 +118,16 @@ namespace AppInstallerCLIE2ETests
             commandAlias = fileName = "AppInstallerTestExeInstaller.exe";
 
             var installResult = TestCommon.RunAICLICommand("install", "AppInstallerTest.TestPortableExe -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, installResult.ExitCode);
-            Assert.True(installResult.StdOut.Contains("Successfully installed"));
+            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(installResult.StdOut, Does.Contain("Successfully installed"));
 
             // Modify packageId and sourceId to cause mismatch.
             TestCommon.ModifyPortableARPEntryValue(productCode, Constants.WinGetPackageIdentifier, "testPackageId");
             TestCommon.ModifyPortableARPEntryValue(productCode, Constants.WinGetSourceIdentifier, "testSourceId");
 
             var upgradeResult = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0 --force");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, upgradeResult.ExitCode);
-            Assert.True(upgradeResult.StdOut.Contains("Successfully installed"));
+            Assert.That(upgradeResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(upgradeResult.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(Path.Combine(installDir, packageDirName), commandAlias, fileName, productCode, true);
         }
 
@@ -136,12 +144,12 @@ namespace AppInstallerCLIE2ETests
             commandAlias = fileName = "AppInstallerTestExeInstaller.exe";
 
             var result = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 3.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("Successfully installed"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result2.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(Path.Combine(installDir, packageDirName), commandAlias, fileName, productCode, true);
         }
 
@@ -154,12 +162,12 @@ namespace AppInstallerCLIE2ETests
             string packageId = DenyUpgradePackage;
 
             var result = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.APPINSTALLER_CLI_ERROR_INSTALL_UPGRADE_NOT_SUPPORTED, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("package cannot be upgraded using WinGet"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.APPINSTALLER_CLI_ERROR_INSTALL_UPGRADE_NOT_SUPPORTED));
+            Assert.That(result2.StdOut, Does.Contain("package cannot be upgraded using WinGet"));
         }
 
         /// <summary>
@@ -177,13 +185,13 @@ namespace AppInstallerCLIE2ETests
             commandAlias = fileName = "AppInstallerTestExeInstaller.exe";
 
             var result = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0 --scope machine");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
             WinGetSettingsHelper.ConfigureInstallBehavior(Constants.PortablePackageMachineRoot, string.Empty);
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("Successfully installed"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result2.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(Path.Combine(installDir, packageDirName), commandAlias, fileName, productCode, true, TestCommon.Scope.Machine);
         }
 
@@ -201,13 +209,61 @@ namespace AppInstallerCLIE2ETests
             fileName = "AppInstallerTestExeInstaller.exe";
 
             var result = TestCommon.RunAICLICommand("install", $"AppInstallerTest.TestZipInstallerWithPortable -v 1.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
-            Assert.True(result.StdOut.Contains("Successfully installed"));
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result.StdOut, Does.Contain("Successfully installed"));
 
             var result2 = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result2.ExitCode);
-            Assert.True(result2.StdOut.Contains("Successfully installed"));
+            Assert.That(result2.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(result2.StdOut, Does.Contain("Successfully installed"));
             TestCommon.VerifyPortablePackage(Path.Combine(installDir, packageDirName), commandAlias, fileName, productCode, true, TestCommon.Scope.User);
+        }
+
+        /// <summary>
+        /// Test upgrade zip portable package re-evaluates stale InstallDirectoryAddedToPath state.
+        /// </summary>
+        [Test]
+        public void UpgradeZip_Portable_ReevaluatesInstallDirectoryAddedToPath()
+        {
+            string installDir = TestCommon.GetPortablePackagesDirectory();
+            string linksDirectory = TestCommon.GetPortableSymlinkDirectory(TestCommon.Scope.User);
+            string packageId = "AppInstallerTest.ZipPortable_PathSwitchToSymlink";
+            string packageDir = Path.Combine(installDir, packageId + "_" + Constants.TestSourceIdentifier);
+            string symlinkPath = Path.Combine(linksDirectory, "TestPortableTransitionPathToSymlink.exe");
+
+            var installResult = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0");
+            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+
+            var upgradeResult = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
+            Assert.That(upgradeResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(symlinkPath, Does.Exist);
+            Assert.That(TestCommon.PathContainsValue(linksDirectory));
+            Assert.That(TestCommon.PathContainsValue(packageDir), Is.False);
+        }
+
+        /// <summary>
+        /// Test upgrade zip portable package with binaries dependent on PATH cleans stale Links PATH entry.
+        /// </summary>
+        [Test]
+        public void UpgradeZip_ArchivePortableWithBinariesDependentOnPath_CleansLinksPath()
+        {
+            string installDir = TestCommon.GetPortablePackagesDirectory();
+            string packageId = "AppInstallerTest.ZipPortable_SymlinkSwitchToPath";
+            string packageDir = Path.Combine(installDir, packageId + "_" + Constants.TestSourceIdentifier);
+            string linksDir = TestCommon.GetPortableSymlinkDirectory(TestCommon.Scope.User);
+
+            var installResult = TestCommon.RunAICLICommand("install", $"{packageId} -v 1.0.0.0");
+            Assert.That(installResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+
+            Assert.That(TestCommon.PathContainsValue(linksDir));
+
+            var upgradeResult = TestCommon.RunAICLICommand("upgrade", $"{packageId} -v 2.0.0.0");
+            Assert.That(upgradeResult.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
+            Assert.That(TestCommon.PathContainsValue(packageDir));
+
+            if (!Directory.Exists(linksDir) || Directory.GetFileSystemEntries(linksDir).Length == 0)
+            {
+                Assert.That(TestCommon.PathContainsValue(linksDir), Is.False);
+            }
         }
 
         /// <summary>
@@ -217,10 +273,10 @@ namespace AppInstallerCLIE2ETests
         public void UpgradeAddsDependency()
         {
             var result = TestCommon.RunAICLICommand("install", $"AppInstallerTest.TestUpgradeAddsDependency -v 1.0 --verbose");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
 
             result = TestCommon.RunAICLICommand("upgrade", $"AppInstallerTest.TestUpgradeAddsDependency");
-            Assert.AreEqual(Constants.ErrorCode.S_OK, result.ExitCode);
+            Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_OK));
         }
     }
 }

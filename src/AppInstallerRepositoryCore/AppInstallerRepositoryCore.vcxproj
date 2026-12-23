@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.props')" />
   <PropertyGroup Label="Globals">
     <CppWinRTOptimized>true</CppWinRTOptimized>
     <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
@@ -284,6 +284,10 @@
     <ClInclude Include="Microsoft\PinningIndex.h" />
     <ClInclude Include="Microsoft\PredefinedInstalledSourceFactory.h" />
     <ClInclude Include="Microsoft\PredefinedWriteableSourceFactory.h" />
+    <ClInclude Include="Microsoft\PreIndexed\IndexForm.h" />
+    <ClInclude Include="Microsoft\PreIndexed\PackageStore.h" />
+    <ClInclude Include="Microsoft\PreIndexed\RemotePackage.h" />
+    <ClInclude Include="Microsoft\PreIndexed\SourceData.h" />
     <ClInclude Include="Microsoft\PreIndexedPackageSourceFactory.h" />
     <ClInclude Include="Microsoft\Schema\1_0\ChannelTable.h" />
     <ClInclude Include="Microsoft\Schema\1_0\CommandsTable.h" />
@@ -331,6 +335,11 @@
     <ClInclude Include="Microsoft\Schema\2_0\SystemReferenceStringTable.h" />
     <ClInclude Include="Microsoft\Schema\2_0\TagsTable.h" />
     <ClInclude Include="Microsoft\Schema\2_0\UpgradeCodeTable.h" />
+    <ClInclude Include="Microsoft\Schema\2_1\DeltaConsistency.h" />
+    <ClInclude Include="Microsoft\Schema\2_1\DeltaGeneration.h" />
+    <ClInclude Include="Microsoft\Schema\2_1\DeltaTables.h" />
+    <ClInclude Include="Microsoft\Schema\2_1\DeltaViews.h" />
+    <ClInclude Include="Microsoft\Schema\2_1\Interface.h" />
     <ClInclude Include="Microsoft\Schema\IPinningIndex.h" />
     <ClInclude Include="Microsoft\Schema\IPortableIndex.h" />
     <ClInclude Include="Microsoft\Schema\ICheckpointDatabase.h" />
@@ -422,6 +431,13 @@
     <ClCompile Include="Microsoft\PortableIndex.cpp" />
     <ClCompile Include="Microsoft\PredefinedInstalledSourceFactory.cpp" />
     <ClCompile Include="Microsoft\PredefinedWriteableSourceFactory.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\DeltaIndexForm.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\DeployedPackageStore.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\FullIndexForm.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\LocalFilePackageStore.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\PackageStore.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\RemotePackage.cpp" />
+    <ClCompile Include="Microsoft\PreIndexed\SourceData.cpp" />
     <ClCompile Include="Microsoft\PreIndexedPackageSourceFactory.cpp" />
     <ClCompile Include="Microsoft\CheckpointDatabase.cpp" />
     <ClCompile Include="Microsoft\Schema\1_0\Interface_1_0.cpp" />
@@ -443,6 +459,11 @@
     <ClCompile Include="Microsoft\Schema\1_6\SearchResultsTable_1_6.cpp" />
     <ClCompile Include="Microsoft\Schema\1_7\Interface_1_7.cpp" />
     <ClCompile Include="Microsoft\Schema\2_0\Interface_2_0.cpp" />
+    <ClCompile Include="Microsoft\Schema\2_1\DeltaConsistency.cpp" />
+    <ClCompile Include="Microsoft\Schema\2_1\DeltaGeneration.cpp" />
+    <ClCompile Include="Microsoft\Schema\2_1\DeltaTables.cpp" />
+    <ClCompile Include="Microsoft\Schema\2_1\DeltaViews.cpp" />
+    <ClCompile Include="Microsoft\Schema\2_1\Interface_2_1.cpp" />
     <ClCompile Include="Microsoft\Schema\2_0\PackagesTable.cpp" />
     <ClCompile Include="Microsoft\Schema\2_0\OneToManyTableWithMap.cpp" />
     <ClCompile Include="Microsoft\Schema\2_0\PackageUpdateTrackingTable.cpp" />
@@ -514,14 +535,14 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(SolutionDir)\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="Exists('$(SolutionDir)\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
-    <Import Project="$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
   </ImportGroup>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
       <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>
     </PropertyGroup>
     <Error Condition="!Exists('$(SolutionDir)\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets')" Text="$([System.String]::Format('$(ErrorText)', '$(SolutionDir)\packages\Microsoft.Windows.ImplementationLibrary.1.0.250325.1\build\native\Microsoft.Windows.ImplementationLibrary.targets'))" />
-    <Error Condition="!Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props')" Text="$([System.String]::Format('$(ErrorText)', '$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props'))" />
-    <Error Condition="!Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets')" Text="$([System.String]::Format('$(ErrorText)', '$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets'))" />
+    <Error Condition="!Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.props')" Text="$([System.String]::Format('$(ErrorText)', '$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.props'))" />
+    <Error Condition="!Exists('$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.targets')" Text="$([System.String]::Format('$(ErrorText)', '$(SolutionDir)\packages\Microsoft.Windows.CppWinRT.3.0.260520.1\build\native\Microsoft.Windows.CppWinRT.targets'))" />
   </Target>
 </Project>

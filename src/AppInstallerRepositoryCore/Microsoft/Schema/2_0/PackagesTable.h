@@ -144,7 +144,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         };
 
         // Insert the given values into the table.
-        static SQLite::rowid_t Insert(SQLite::Connection& connection, const std::vector<NameValuePair>& values);
+        static SQLite::rowid_t Insert(SQLite::Connection& connection, const std::vector<NameValuePair>& values, std::optional<SQLite::rowid_t> rowid = std::nullopt);
 
         // Gets a value indicating whether the package with rowid exists.
         static bool ExistsById(const SQLite::Connection& connection, SQLite::rowid_t rowid);
@@ -159,7 +159,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         template <typename... Columns>
         static auto GetValuesById(const SQLite::Connection& connection, SQLite::rowid_t rowid)
         {
-            return details::PackagesTableGetValuesById_Statement(connection, rowid, { Columns::Name... }).GetRow<typename SQLite::Builder::TypeInfo<Columns::Type, Columns::AllowNull>::value_t...>();
+            return details::PackagesTableGetValuesById_Statement(connection, rowid, { Columns::Name... }).template GetRow<typename SQLite::Builder::TypeInfo<Columns::Type, Columns::AllowNull>::value_t...>();
         }
 
         // Gets the value requested for the package with the given rowid, if it exists.
@@ -167,7 +167,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         static std::optional<typename SQLite::Builder::TypeInfo<Column::Type, false>::value_t> GetValueById(const SQLite::Connection& connection, SQLite::rowid_t rowid)
         {
             auto statement = details::PackagesTableGetValuesById_Statement(connection, rowid, { Column::Name }, false);
-            if (statement.Step()) { return statement.GetColumn<typename SQLite::Builder::TypeInfo<Column::Type, Column::AllowNull>::value_t>(0); }
+            if (statement.Step()) { return statement.template GetColumn<typename SQLite::Builder::TypeInfo<Column::Type, Column::AllowNull>::value_t>(0); }
             else { return std::nullopt; }
         }
 

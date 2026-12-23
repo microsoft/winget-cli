@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include <winget/SQLiteMetadataTable.h>
+#include <winget/SQLiteWrapper.h>
 #include "Microsoft/Schema/2_0/Interface.h"
 
 #include "Microsoft/Schema/2_0/PackagesTable.h"
@@ -16,6 +17,7 @@
 
 #include "Microsoft/Schema/2_0/SearchResultsTable.h"
 #include "Microsoft/Schema/2_0/PackageUpdateTrackingTable.h"
+#include "Microsoft/Schema/1_0/IdTable.h"
 
 #include <winget/PackageVersionDataManifest.h>
 
@@ -76,6 +78,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
 
             return normalizedNameFieldsFound;
         }
+
     }
 
     Interface::Interface(Utility::NormalizationVersion normVersion) : m_normalizer(normVersion)
@@ -105,7 +108,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
     {
         EnsureInternalInterface(connection, true);
         SQLite::rowid_t manifestId = m_internalInterface->AddManifest(connection, manifest, relativePath);
-        PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), m_internalInterface->GetPropertyByPrimaryId(connection, manifestId, PackageVersionProperty::Id).value());
+        PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), m_internalInterface->GetPropertyByPrimaryId(connection, manifestId, PackageVersionProperty::Id).value(), m_trackingRemovalBehavior);
         return manifestId;
     }
 
@@ -115,7 +118,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         std::pair<bool, SQLite::rowid_t> result = m_internalInterface->UpdateManifest(connection, manifest, relativePath);
         if (result.first)
         {
-            PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), m_internalInterface->GetPropertyByPrimaryId(connection, result.second, PackageVersionProperty::Id).value());
+            PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), m_internalInterface->GetPropertyByPrimaryId(connection, result.second, PackageVersionProperty::Id).value(), m_trackingRemovalBehavior);
         }
         return result;
     }
@@ -138,10 +141,21 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
     {
         EnsureInternalInterface(connection, true);
         std::optional<std::string> identifier = m_internalInterface->GetPropertyByPrimaryId(connection, manifestId, PackageVersionProperty::Id);
+
+        // Resolve the rowid the package occupies while it is still present. If this removes its
+        // last version the ids row goes with it, and the value becomes unrecoverable; the tracking
+        // table needs it in order to record which rowid was vacated.
+        std::optional<SQLite::rowid_t> packageRowId;
+
+        if (identifier && m_trackingRemovalBehavior == PackageUpdateTrackingTable::RemovalBehavior::Record)
+        {
+            packageRowId = V1_0::IdTable::SelectIdByValue(connection, identifier.value(), true);
+        }
+
         m_internalInterface->RemoveManifestById(connection, manifestId);
         if (identifier)
         {
-            PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), identifier.value());
+            PackageUpdateTrackingTable::Update(connection, m_internalInterface.get(), identifier.value(), m_trackingRemovalBehavior, true, packageRowId);
         }
     }
 
@@ -172,7 +186,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         if (m_internalInterface)
         {
             AICLI_CHECK_CONSISTENCY(m_internalInterface->CheckConsistency(connection, log));
-            AICLI_CHECK_CONSISTENCY(PackageUpdateTrackingTable::CheckConsistency(connection, m_internalInterface.get(), log));
+            AICLI_CHECK_CONSISTENCY(PackageUpdateTrackingTable::CheckConsistency(connection, m_internalInterface.get(), m_trackingRemovalBehavior, log));
 
             return result;
         }
@@ -396,14 +410,14 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         SQLite::Savepoint savepoint = SQLite::Savepoint::Create(connection, "migrate_from_v2_0");
 
         // We only need to insert all of the existing packages into the update tracking table.
-        PackageUpdateTrackingTable::EnsureExists(connection);
+        PackageUpdateTrackingTable::EnsureExists(connection, m_trackingRemovalBehavior);
         SearchResult allPackages = current->Search(connection, {});
 
         for (const auto& packageMatch : allPackages.Matches)
         {
             std::vector<ISQLiteIndex::VersionKey> versionKeys = current->GetVersionKeysById(connection, packageMatch.first);
             ISQLiteIndex::VersionKey& latestVersionKey = versionKeys[0];
-            PackageUpdateTrackingTable::Update(connection, current, current->GetPropertyByPrimaryId(connection, latestVersionKey.ManifestId, PackageVersionProperty::Id).value(), false);
+            PackageUpdateTrackingTable::Update(connection, current, current->GetPropertyByPrimaryId(connection, latestVersionKey.ManifestId, PackageVersionProperty::Id).value(), m_trackingRemovalBehavior, false);
         }
 
         savepoint.Commit();
@@ -434,6 +448,18 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         }
     }
 
+    void Interface::CreateAdditionalPackagingOutput(const SQLiteIndexContext& context)
+    {
+        // Delta generation arrives with 2.1, and the properties that ask for it are the only thing
+        // a caller can use to request it. Ignoring them here would produce an ordinary index and
+        // no delta, with nothing to say that the request was never honored.
+        for (Property property : { Property::DeltaBaselineIndexPath, Property::DeltaMarkAsBaseline, Property::DeltaOutputPath,
+            Property::DeltaBaselineRelativeSourcePath, Property::DeltaBaselinePackageVersion })
+        {
+            THROW_WIN32_IF(ERROR_NOT_SUPPORTED, context.Data.Contains(property));
+        }
+    }
+
     std::unique_ptr<SearchResultsTable> Interface::CreateSearchResultsTable(const SQLite::Connection& connection) const
     {
         return std::make_unique<SearchResultsTable>(connection);
@@ -453,6 +479,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
 
         // Now search on the unfolded value
         filter.Value = query.Value;
+        filter.Additional = query.Additional;
 
         for (MatchType match : GetDefaultMatchTypeOrder(query.Type))
         {
@@ -461,9 +488,27 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
             for (auto field : { PackageMatchField::Id, PackageMatchField::Name, PackageMatchField::Moniker, PackageMatchField::Command, PackageMatchField::Tag })
             {
                 filter.Field = field;
-                resultsTable.SearchOnField(filter);
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
+                {
+                    resultsTable.SearchOnField(alternative);
+                }
             }
         }
+    }
+
+    std::vector<PackageMatchFilter> Interface::GetExpandedSearchFilters(const PackageMatchFilter& filter) const
+    {
+        std::vector<PackageMatchFilter> result{ filter };
+        if (filter.Field == PackageMatchField::Name && filter.Type != MatchType::Exact)
+        {
+            Utility::NormalizedString normalizedName = m_normalizer.NormalizeName(Utility::FoldCase(filter.Value)).GetNormalizedName(Utility::NormalizationField::None);
+            if (!normalizedName.empty())
+            {
+                result.emplace_back(PackageMatchField::NormalizedName, filter.Type, std::move(normalizedName));
+            }
+        }
+
+        return result;
     }
 
     OneToManyTableSchema Interface::GetOneToManyTableSchema() const
@@ -569,7 +614,10 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
                 for (MatchType match : GetDefaultMatchTypeOrder(include.Type))
                 {
                     include.Type = match;
-                    resultsTable->SearchOnField(include);
+                    for (const auto& alternative : GetExpandedSearchFilters(include))
+                    {
+                        resultsTable->SearchOnField(alternative);
+                    }
                 }
             }
 
@@ -587,7 +635,10 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
             for (MatchType match : GetDefaultMatchTypeOrder(filter.Type))
             {
                 filter.Type = match;
-                resultsTable->SearchOnField(filter);
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
+                {
+                    resultsTable->SearchOnField(alternative);
+                }
             }
 
             // Skip the filter as we already know everything matches
@@ -607,7 +658,10 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
             for (MatchType match : GetDefaultMatchTypeOrder(filter.Type))
             {
                 filter.Type = match;
-                resultsTable->FilterOnField(filter);
+                for (const auto& alternative : GetExpandedSearchFilters(filter))
+                {
+                    resultsTable->FilterOnField(alternative);
+                }
             }
 
             resultsTable->CompleteFilter();
@@ -644,7 +698,7 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         THROW_WIN32_IF(ERROR_INVALID_STATE, baseOutputDirectory.empty() || baseOutputDirectory.is_relative());
 
         // Output all of the changed package version manifests since the base time to the target location
-        for (const auto& packageData : PackageUpdateTrackingTable::GetUpdatesSince(connection, updateBaseTime))
+        for (const auto& packageData : PackageUpdateTrackingTable::GetUpdatesSince(connection, updateBaseTime, m_trackingRemovalBehavior))
         {
             std::filesystem::path packageDirectory = baseOutputDirectory /
                 Manifest::PackageVersionDataManifest::GetRelativeDirectoryPath(packageData.PackageIdentifier, Utility::SHA256::ConvertToString(packageData.Hash));
@@ -712,9 +766,12 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
             addIfPresent(PackagesTable::ARPMinVersionColumn::Name, m_internalInterface->GetPropertyByPrimaryId(connection, latestVersionKey.ManifestId, PackageVersionProperty::ArpMinVersion).value());
             addIfPresent(PackagesTable::ARPMaxVersionColumn::Name, m_internalInterface->GetPropertyByPrimaryId(connection, latestVersionKey.ManifestId, PackageVersionProperty::ArpMaxVersion).value());
 
-            SQLite::rowid_t packageId = PackagesTable::Insert(connection, packageData);
+            auto idRowId = V1_0::IdTable::SelectIdByValue(connection, packageIdentifier);
+            THROW_HR_IF(E_NOT_VALID_STATE, !idRowId);
 
-            PackagesTable::UpdateValueIdById<PackagesTable::HashColumn>(connection, packageId, PackageUpdateTrackingTable::GetDataHash(connection, packageIdentifier));
+            SQLite::rowid_t packageId = PackagesTable::Insert(connection, packageData, idRowId);
+
+            PackagesTable::UpdateValueIdById<PackagesTable::HashColumn>(connection, packageId, PackageUpdateTrackingTable::GetDataHash(connection, packageIdentifier, m_trackingRemovalBehavior));
 
             for (const auto& versionKey : versionKeys)
             {
@@ -728,6 +785,8 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
                 UpgradeCodeTable::EnsureExists(connection, m_internalInterface->GetMultiPropertyByPrimaryId(connection, versionKey.ManifestId, PackageVersionMultiProperty::UpgradeCode), packageId);
             }
         }
+
+        CreateAdditionalPackagingOutput(context);
 
         PackagesTable::PrepareForPackaging<
             PackagesTable::IdColumn,
@@ -770,7 +829,8 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
     {
         if (!m_internalInterfaceChecked)
         {
-            if (!PackagesTable::Exists(connection))
+            // In delta read mode the TEMP VIEWs are already set up; no internal interface needed.
+            if (!m_isDeltaReadMode && !PackagesTable::Exists(connection))
             {
                 m_internalInterface = CreateInternalInterface();
             }

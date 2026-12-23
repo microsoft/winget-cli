@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <mutex>
+#include <vector>
 
 namespace AppInstaller::SQLite
 {
@@ -14,15 +15,10 @@ namespace AppInstaller::SQLite
     struct SQLiteStorageBase
     {
         // The disposition for opening the database.
-        enum class OpenDisposition
-        {
-            // Open for read only.
-            Read,
-            // Open for read and write.
-            ReadWrite,
-            // The database will not change while in use; open for immutable read.
-            Immutable,
-        };
+        using OpenDisposition = DatabaseDisposition;
+
+        SQLiteStorageBase(SQLiteStorageBase&&) = default;
+        SQLiteStorageBase& operator=(SQLiteStorageBase&& other) noexcept;
 
         // Gets the last write time for the database.
         std::chrono::system_clock::time_point GetLastWriteTime() const;
@@ -38,17 +34,26 @@ namespace AppInstaller::SQLite
         // If overwrite is given, existing destination files will be removed first.
         static void RenameSQLiteDatabase(const std::filesystem::path& source, const std::filesystem::path& destination, bool overwrite = false);
 
+        // Deletes the database file and any auxiliary files without opening them.
+        // Should only be used on an inactive database. Missing files are ignored.
+        static void DeleteSQLiteDatabase(const std::filesystem::path& path);
+
     protected:
         SQLiteStorageBase(const std::string& target, const Version& version, size_t pageSize = 0);
 
         SQLiteStorageBase(const std::string& filePath, SQLiteStorageBase::OpenDisposition disposition, Utility::ManagedFile&& indexFile);
+
+        SQLiteStorageBase(const DatabaseSpecifier& specifier, Utility::ManagedFile&& indexFile);
+
+        SQLiteStorageBase(const DatabaseSpecifier& specifier, std::vector<Utility::ManagedFile>&& files);
 
         SQLiteStorageBase(const std::string& target, SQLiteStorageBase& source);
 
         // Sets the last write time metadata value in the database.
         void SetLastWriteTime();
 
-        Utility::ManagedFile m_indexFile;
+        // Keep every backing file alive until after the connection (including attachments) closes.
+        std::vector<Utility::ManagedFile> m_files;
         SQLite::Connection m_dbconn;
         Version m_version;
         std::unique_ptr<std::mutex> m_interfaceLock = std::make_unique<std::mutex>();

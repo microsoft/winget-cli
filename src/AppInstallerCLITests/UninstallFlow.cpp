@@ -1,8 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
+#include "TestHooks.h"
 #include "WorkflowCommon.h"
 #include <Commands/UninstallCommand.h>
+#include <winget/ManifestYamlParser.h>
+#include <Workflows/FontFlow.h>
 #include <Workflows/PortableFlow.h>
 #include <Workflows/ShellExecuteInstallerHandler.h>
 #include <Workflows/UninstallFlow.h>
@@ -151,6 +154,23 @@ TEST_CASE("UninstallFlow_UninstallMSStore", "[UninstallFlow][workflow]")
     REQUIRE(uninstallResultStr.find("microsoft.skypeapp_kzf8qxf38zg5c") != std::string::npos);
 }
 
+TEST_CASE("UninstallFlow_UninstallMsixMissingRegisteredPackage", "[UninstallFlow][workflow]")
+{
+    std::ostringstream uninstallOutput;
+    TestContext context{ uninstallOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    context.Add<Execution::Data::PackageFamilyNames>(
+        std::vector<AppInstaller::Utility::LocIndString>{
+            AppInstaller::Utility::LocIndString{ std::string_view{ "AppInstallerCliTest.MissingPackage_8wekyb3d8bbwe" } } });
+
+    MsixUninstall(context);
+    INFO(uninstallOutput.str());
+
+    REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
+    REQUIRE(uninstallOutput.str().find(Resource::LocString(Resource::String::NoInstalledPackageFound).get()) != std::string::npos);
+    REQUIRE(uninstallOutput.str().find(Resource::LocString(Resource::String::UninstallFlowUninstallSuccess).get()) == std::string::npos);
+}
+
 TEST_CASE("UninstallFlow_UninstallExeNotFound", "[UninstallFlow][workflow]")
 {
     TestCommon::TempFile uninstallResultPath("TestExeUninstalled.txt");
@@ -209,4 +229,83 @@ TEST_CASE("UninstallFlow_UninstallMultiple_NotAllInstalled", "[UninstallFlow][wo
     INFO(uninstallOutput.str());
 
     REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_NOT_ALL_QUERIES_FOUND_SINGLE);
+}
+
+TEST_CASE("UninstallFlow_AdminContextWithUserScopeInstall", "[UninstallFlow][workflow]")
+{
+    const auto installedType = GENERATE("Burn", "Msi", "Wix", "Portable", "Font");
+    CAPTURE(installedType);
+
+    // Simulate running with an elevated (non-default full) token.
+    TestHook::SetIsRunningWithNonDefaultFullToken_Override tokenOverride(true);
+
+    std::ostringstream uninstallOutput;
+    TestContext context{ uninstallOutput, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+
+    // Create a test source with a package installed at user scope.
+    auto testSource = CreateTestSource({
+        TestSourceResult(
+            "AppInstallerCliTest.TestBurnInstallerUserScope"sv,
+            [installedType](std::vector<AppInstaller::Repository::ResultMatch>& matches, std::weak_ptr<const AppInstaller::Repository::ISource> source) {
+                auto manifest = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Exe.yaml"));
+                matches.emplace_back(
+                    AppInstaller::Repository::ResultMatch(
+                        TestCompositePackage::Make(
+                            manifest,
+                            TestCompositePackage::MetadataMap
+                            {
+                                { AppInstaller::Repository::PackageVersionMetadata::InstalledType, installedType },
+                                { AppInstaller::Repository::PackageVersionMetadata::InstalledScope, "User" },
+                            },
+                            std::vector<AppInstaller::Manifest::Manifest>{ manifest },
+                            source
+                        ),
+                        AppInstaller::Repository::PackageMatchFilter(AppInstaller::Repository::PackageMatchField::Id, AppInstaller::Repository::MatchType::Exact, "AppInstallerCliTest.TestBurnInstallerUserScope")));
+            })
+    });
+
+    OverrideForCompositeInstalledSource(context, testSource);
+    context.Args.AddArg(Execution::Args::Type::Query, "AppInstallerCliTest.TestBurnInstallerUserScope"sv);
+
+    UninstallCommand uninstall({});
+    uninstall.Execute(context);
+    INFO(uninstallOutput.str());
+
+    REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED);
+}
+
+TEST_CASE("FontUninstallFlow_AdminContextRejectsUserScopeOverrides", "[UninstallFlow][workflow]")
+{
+    using namespace AppInstaller::Repository;
+
+    const bool prepare = GENERATE(false, true);
+    const auto scopeSource = GENERATE("installed", "user-argument", "machine-argument");
+    CAPTURE(prepare, scopeSource);
+    TestHook::SetIsRunningWithNonDefaultFullToken_Override tokenOverride(true);
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    context.Add<Execution::Data::InstalledPackageVersion>(TestPackageVersion::Make(
+        AppInstaller::Manifest::Manifest{},
+        TestPackageVersion::MetadataMap{
+            { PackageVersionMetadata::InstalledType, "Font" },
+            { PackageVersionMetadata::InstalledScope, !prepare && std::string_view{ scopeSource } == "user-argument" ? "Machine" : "User" },
+        }));
+    if (std::string_view{ scopeSource } != "installed")
+    {
+        context.Args.AddArg(Execution::Args::Type::InstallScope, std::string_view{ scopeSource } == "machine-argument" ? "machine"sv : "user"sv);
+    }
+
+    if (prepare)
+    {
+        context << GetUninstallInfo;
+    }
+    else
+    {
+        context << FontUninstallImpl;
+    }
+
+    REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED);
+    REQUIRE_FALSE(context.Contains(Execution::Data::OperationReturnCode));
 }

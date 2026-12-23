@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetWindowsVersion>10.0.26100.0</TargetWindowsVersion>
-    <TargetFramework>net8.0-windows$(TargetWindowsVersion)</TargetFramework>
+    <TargetFramework>net10.0-windows$(TargetWindowsVersion)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
@@ -43,6 +43,8 @@
   <PropertyGroup>
     <CsWinRTIncludes>
       Microsoft.Management.Deployment;
+      Windows.ApplicationModel.Resources.ResourceLoade;
+      Windows.ApplicationModel.Resources.IResourceLoade;
       Windows.Data.Text.TextSegmen;
       Windows.Devices.Geolocation;
       Windows.Foundation;
@@ -59,6 +61,8 @@
       Windows.System.ProcessorArchitectur;
       Windows.System.Use;
       Windows.System.IUse;
+      Windows.UI.UIContex;
+      Windows.UI.IUIContex;
     </CsWinRTIncludes>
     <CsWinRTExcludes>
       Windows.Foundation.PropertyType;

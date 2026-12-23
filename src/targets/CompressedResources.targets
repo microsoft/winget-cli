@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <_CompressedResourceTargets>$(MSBuildThisFileFullPath)</_CompressedResourceTargets>
+    <_CompressedResourceGenerator>$(MSBuildThisFileDirectory)Generate-CompressedResources.ps1</_CompressedResourceGenerator>
+    <_CompressedResourceHelper>$(MSBuildThisFileDirectory)CompressedResources.cs</_CompressedResourceHelper>
+    <_CompressedResourceTestArgument Condition="'$(CompressedResourceTestOriginals)' == 'true'">-TestOriginalResources</_CompressedResourceTestArgument>
+  </PropertyGroup>
+  <ItemGroup>
+    <_ResourceToCompress Include="@(CustomBuild->WithMetadataValue('CompressionPreprocess', 'Json'));@(CustomBuild->WithMetadataValue('CompressionPreprocess', 'None'))">
+      <CompressionOutputDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntDir)', 'CompressedResources', '$(MSBuildProjectName)', '%(Filename)'))</CompressionOutputDirectory>
+      <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(_CompressedResourceGenerator)&quot; -ResourceScript &quot;%(FullPath)&quot; -OutputDirectory &quot;%(CompressionOutputDirectory).&quot; -Preprocess &quot;%(CompressionPreprocess)&quot; $(_CompressedResourceTestArgument) -TouchOutputs</Command>
+      <Message>Compressing embedded resources in %(Filename)%(Extension)</Message>
+      <AdditionalInputs>@(CompressedResourceInput);$(_CompressedResourceGenerator);$(_CompressedResourceHelper);$(_CompressedResourceTargets);%(AdditionalInputs)</AdditionalInputs>
+      <Outputs>%(CompressionOutputDirectory)%(Filename)%(Extension);%(CompressionOutputDirectory)resources.json;%(CompressionOutputDirectory)outputs.list;%(CompressionOutputDirectory)resources.stamp</Outputs>
+      <LinkObjects>false</LinkObjects>
+    </_ResourceToCompress>
+    <CustomBuild Remove="@(_ResourceToCompress)" />
+    <CustomBuild Include="@(_ResourceToCompress)" />
+    <ResourceCompile Include="@(_ResourceToCompress->'%(CompressionOutputDirectory)%(Filename)%(Extension)')" />
+  </ItemGroup>
+
+  <Target Name="ResetObsoleteCompressedResourceTracking" BeforeTargets="PrepareForBuild;ResourceCompile"
+          Condition="'@(_ResourceToCompress)' != '' and '$(TLogLocation)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_CompressedResourceTrackingLog Include="$(TLogLocation)\rc.*.tlog" />
+      <_ObsoleteCompressedResourceRoot Include="@(_ResourceToCompress->'^%(FullPath)')" />
+    </ItemGroup>
+    <ReadLinesFromFile File="%(_CompressedResourceTrackingLog.Identity)" Condition="'@(_CompressedResourceTrackingLog)' != ''">
+      <Output TaskParameter="Lines" ItemName="_CompressedResourceTrackingLine" />
+    </ReadLinesFromFile>
+    <!-- Intersect the original script roots with logged roots, not dependency paths. -->
+    <ItemGroup>
+      <_UntrackedCompressedResourceRoot Include="@(_ObsoleteCompressedResourceRoot)" />
+      <_UntrackedCompressedResourceRoot Remove="@(_CompressedResourceTrackingLine)" />
+      <_ObsoleteCompressedResourceRoot Remove="@(_UntrackedCompressedResourceRoot)" />
+    </ItemGroup>
+    <Message Text="Resetting obsolete RC tracking for compressed resources." Importance="High" Condition="'@(_ObsoleteCompressedResourceRoot)' != ''" />
+    <Delete Files="@(_CompressedResourceTrackingLog)" Condition="'@(_ObsoleteCompressedResourceRoot)' != ''" />
+  </Target>
+
+  <!-- The native RC tracker notices missing payloads; invalidate the custom build's stamp too. -->
+  <Target Name="CheckCompressedResourceOutputs" BeforeTargets="CustomBuild" Condition="'@(_ResourceToCompress)' != ''">
+    <ReadLinesFromFile File="%(_ResourceToCompress.CompressionOutputDirectory)outputs.list" Condition="Exists('%(_ResourceToCompress.CompressionOutputDirectory)outputs.list')">
+      <Output TaskParameter="Lines" ItemName="_CompressedResourceOutput" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_MissingCompressedResourceOutput Include="@(_CompressedResourceOutput)" Condition="!Exists('%(Identity)')" />
+    </ItemGroup>
+    <Delete Files="@(_ResourceToCompress->'%(CompressionOutputDirectory)resources.stamp')" Condition="'@(_MissingCompressedResourceOutput)' != ''" />
+  </Target>
+
+  <Target Name="GenerateCompressedResources" BeforeTargets="ResourceCompile" DependsOnTargets="CustomBuild" Condition="'@(_ResourceToCompress)' != ''" />
+
+  <Target Name="CleanCompressedResources" BeforeTargets="CppClean;CoreClean" Condition="'@(_ResourceToCompress)' != ''">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(_CompressedResourceGenerator)&quot; -ResourceScript &quot;%(_ResourceToCompress.FullPath)&quot; -OutputDirectory &quot;%(_ResourceToCompress.CompressionOutputDirectory).&quot; -Clean"
+          Condition="Exists('%(_ResourceToCompress.CompressionOutputDirectory)outputs.list')" />
+  </Target>
+</Project>

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
-#include "AppInstallerSHA256.h"
+#include "winget/Hash.h"
 #include "winget/Yaml.h"
 #include "winget/ManifestSchemaValidation.h"
 #include "winget/ManifestYamlPopulator.h"
@@ -487,6 +487,13 @@ namespace AppInstaller::Manifest::YamlParser
                     errors = ValidateYamlManifestsSchemaHeader(input, manifestVersion, validateOption.SchemaHeaderValidationAsWarning);
                     std::move(errors.begin(), errors.end(), std::inserter(resultErrors, resultErrors.end()));
                 }
+            }
+            else
+            {
+                // PackageIdentifier and PackageVersion are used to construct file system paths, so the schema
+                // restrictions on them are enforced even when the full semantic validation is not requested.
+                errors = ValidateFieldsUsedInPathConstruction(manifest);
+                std::move(errors.begin(), errors.end(), std::inserter(resultErrors, resultErrors.end()));
             }
 
             if (validateOption.InstallerValidation)

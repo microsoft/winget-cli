@@ -4,6 +4,7 @@
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
 # User-specific files
+.copilot/
 *.suo
 *.user
 *.userosscache
@@ -287,6 +288,10 @@ node_modules/
 **/*.Server/GeneratedArtifacts
 **/*.Server/ModelManifest.xml
 _Pvt_Extensions
+
+# Local E2E test settings (developer-specific), keep the example one tracked
+*.runsettings
+!src/AppInstallerCLIE2ETests/Test.runsettings
 
 # Paket dependency manager
 .paket/paket.exe

@@ -4,7 +4,7 @@
     <!-- If these target frameworks are updated, make sure to also update the .psd1 and .nuspec files.-->
     <!-- Keep in sync with attributes in AssemblyInfo.cs -->
     <TargetWindowsVersion>10.0.26100.0</TargetWindowsVersion>
-    <CoreFramework>net8.0-windows$(TargetWindowsVersion)</CoreFramework>
+    <CoreFramework>net10.0-windows$(TargetWindowsVersion)</CoreFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <DesktopFramework>net48</DesktopFramework>
     <Configurations>Debug;Release;ReleaseStatic</Configurations>
@@ -76,11 +76,7 @@
     <NoWarn>1591</NoWarn>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(Configuration)'=='Release'">
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Configuration)'=='ReleaseStatic'">
+  <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
@@ -114,10 +110,28 @@
   <PropertyGroup Condition="'$(TargetFramework)' == '$(CoreFramework)'">
     <CsWinRTIncludes>
       Microsoft.Management.Deployment;
+      Windows.ApplicationModel.AppDisplayInf;
+      Windows.ApplicationModel.IAppDisplayInf;
+      Windows.ApplicationModel.AppExecutionContex;
+      Windows.ApplicationModel.IAppExecutionContex;
+      Windows.ApplicationModel.AppInf;
+      Windows.ApplicationModel.IAppInf;
+      Windows.ApplicationModel.AppInstallerInf;
+      Windows.ApplicationModel.IAppInstallerInf;
+      Windows.ApplicationModel.AppInstallerPolicySourc;
+      Windows.ApplicationModel.AddResourcePackageOption;
+      Windows.ApplicationModel.IAddResourcePackageOption;
+      Windows.ApplicationModel.FindRelatedPackagesOption;
+      Windows.ApplicationModel.IFindRelatedPackagesOption;
+      Windows.ApplicationModel.Packag;
+      Windows.ApplicationModel.IPackag;
+      Windows.ApplicationModel.Core.AppListEntr;
+      Windows.ApplicationModel.Core.IAppListEntr;
       Windows.Data.Text.TextSegmen;
       Windows.Devices.Geolocation;
       Windows.Foundation;
       Windows.Globalization.DayOfWee;
+      Windows.Management.Deployment;
       Windows.Networking.Connectivity;
       Windows.Networking.DomainNameTyp;
       Windows.Networking.EndpointPai;

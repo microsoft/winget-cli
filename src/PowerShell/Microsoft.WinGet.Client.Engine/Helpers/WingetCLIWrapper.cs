@@ -7,17 +7,22 @@
 namespace Microsoft.WinGet.Client.Engine.Helpers
 {
     using System;
+    using System.ComponentModel;
     using System.Diagnostics;
     using System.IO;
+    using System.Linq;
     using Microsoft.WinGet.Client.Engine.Common;
     using Microsoft.WinGet.Client.Engine.Exceptions;
     using Microsoft.WinGet.Common.Command;
+    using Windows.Management.Deployment;
 
     /// <summary>
     /// Calls winget directly.
     /// </summary>
     internal class WingetCLIWrapper
     {
+        private const int ErrorFileNotFound = 2;
+
         /// <summary>
         /// The file name to use in start info.
         /// </summary>
@@ -25,34 +30,26 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
 
         /// <summary>
         /// Initializes a new instance of the <see cref="WingetCLIWrapper"/> class.
-        /// When app execution alias is disabled the path of the exe is
-        /// in the package family name directory in the local app data windows app directory. If its enabled then there's
-        /// link in the windows app data directory. To avoid checking if its enabled or not, just look in the package
-        /// family name directory.
-        /// For test, point to the wingetdev executable.
         /// </summary>
-        /// <param name="fullPath">Use full path or not.</param>
-        public WingetCLIWrapper(bool fullPath = true)
+        public WingetCLIWrapper()
         {
             if (Utilities.ExecutingAsSystem)
             {
                 throw new NotSupportedException();
             }
 
-            if (fullPath)
-            {
-                this.wingetPath = WinGetFullPath;
-            }
-            else
-            {
-                this.wingetPath = Constants.WinGetExe;
-            }
+            this.wingetPath = WinGetFullPath;
         }
 
         /// <summary>
-        /// Gets the full path of winget executable.
+        /// Gets the current path to the installed WinGet executable.
         /// </summary>
-        public static string WinGetFullPath
+        public static string WinGetFullPath => GetWinGetPath();
+
+        /// <summary>
+        /// Gets the WinGet app execution alias path in the package family directory.
+        /// </summary>
+        public static string WinGetAliasPath
         {
             get
             {
@@ -98,6 +95,25 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
             }
 
             throw new WinGetCLITimeoutException(builder.Command, builder.Parameters);
+        }
+
+        private static string GetWinGetPath()
+        {
+            var package = new PackageManager()
+                .FindPackagesForUserWithPackageTypes(string.Empty, Constants.WingetPackageFamilyName, PackageTypes.Main)
+                .FirstOrDefault();
+            string? location = package?.InstalledLocation.Path;
+            if (string.IsNullOrEmpty(location))
+            {
+                throw new Win32Exception(ErrorFileNotFound);
+            }
+
+#if USE_PROD_CLSIDS
+            return Path.Combine(location, Constants.WinGetExe);
+#else
+            // Development packages need alias activation to resolve their framework dependencies.
+            return WinGetAliasPath;
+#endif
         }
     }
 }

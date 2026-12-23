@@ -3,12 +3,18 @@
 #pragma once
 #include <json/json.h>
 
+namespace valijson
+{
+    class Schema;
+    class ValidationResults;
+}
+
 namespace AppInstaller::JsonSchema
 {
     // Load schema as parsed json doc
     Json::Value LoadSchemaDoc(std::string_view schemaStr);
 
-    // Load an embedded resource from binary and return as Json::Value
+    // Load an MSZIP-compressed embedded resource and return as Json::Value.
     Json::Value LoadResourceAsSchemaDoc(PCWSTR resourceName, PCWSTR resourceType);
 
     // Populate a valijson Schema object from a json value

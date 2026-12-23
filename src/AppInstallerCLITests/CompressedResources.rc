@@ -1,0 +1,9 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
+BINARY COMPRESSED_RESOURCE_TEST "TestData\\notepad.ico"
+INVALID_JSON COMPRESSED_RESOURCE_TEST "TestData\\CompressedResourceInvalidJson.txt"
+
+CORRUPT COMPRESSED_RESOURCE_TEST BEGIN
+    0x0000, 0x0000
+END

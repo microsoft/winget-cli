@@ -190,7 +190,7 @@ namespace AppInstaller::Logging
         void LogFailure(const wil::FailureInfo& failure) const noexcept;
 
         // Logs the initial process startup.
-        void LogStartup(bool isCOMCall = false) const noexcept;
+        void LogStartup(bool isCOMCall = false, bool logCommandLine = true) const noexcept;
 
         // Logs the invoked command.
         void LogCommand(std::string_view commandName) const noexcept;
@@ -289,6 +289,9 @@ namespace AppInstaller::Logging
             bool baselineUpdated,
             uint64_t downloadedBytes,
             bool isManualUpdate) const noexcept;
+
+        // Logs when an install succeeded from the msstore source.
+        void LogStoreInstall(std::string_view packageId) const noexcept;
 
     protected:
         bool IsTelemetryEnabled() const noexcept;

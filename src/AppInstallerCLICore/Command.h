@@ -5,11 +5,12 @@
 #include "ExecutionContext.h"
 #include "Invocation.h"
 #include "Resources.h"
+#include <AppInstallerLanguageUtilities.h>
 #include <winget/UserSettings.h>
 #include <winget/ExperimentalFeature.h>
 #include <winget/GroupPolicy.h>
 
-#include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -20,6 +21,8 @@
 
 namespace AppInstaller::CLI
 {
+    struct CompletionData;
+
     struct CommandException
     {
         CommandException(Resource::LocString message) : m_message(std::move(message)) {}
@@ -113,6 +116,9 @@ namespace AppInstaller::CLI
         virtual void ParseArguments(Invocation& inv, Execution::Args& execArgs) const;
         virtual void ValidateArguments(Execution::Args& execArgs) const;
 
+        // Maps unconsumed completion-token indices to proxy values.
+        std::map<size_t, std::string> GetCompletionProxiesForLog(const CompletionData& data) const;
+
         virtual void Complete(Execution::Context& context) const;
         virtual void Complete(Execution::Context& context, Execution::Args::Type valueType) const;
 
@@ -137,20 +143,6 @@ namespace AppInstaller::CLI
         bool m_selectCurrentCommandIfUnrecognizedSubcommandFound = false;
         std::string m_commandArguments;
     };
-
-    template <typename Container>
-    Container InitializeFromMoveOnly(std::initializer_list<typename Container::value_type> il)
-    {
-        using Value = typename Container::value_type;
-        Container result;
-
-        for (const auto& v : il)
-        {
-            result.emplace_back(std::move(*const_cast<Value*>(&v)));
-        }
-
-        return result;
-    }
 
     void ExecuteWithoutLoggingSuccess(Execution::Context& context, Command* command);
 

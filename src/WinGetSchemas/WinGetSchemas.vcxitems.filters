@@ -27,6 +27,6 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)PackagesSchema.h" />
   </ItemGroup>
   <ItemGroup>
-    <ResourceCompile Include="$(MSBuildThisFileDirectory)WinGetSchemas.rc" />
+    <CustomBuild Include="$(MSBuildThisFileDirectory)WinGetSchemas.rc" />
   </ItemGroup>
 </Project>

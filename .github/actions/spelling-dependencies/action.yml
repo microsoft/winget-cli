@@ -1,0 +1,11 @@
+name: Spelling dependency pins
+description: Lists dependencies hidden behind check-spelling's runtime-created local actions.
+
+# Keep these references in sync with check-spelling v0.0.27's actions directory.
+# Generate with gh actions-lock --ignore-local-actions --no-narrow to preserve the references.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+    - uses: actions/upload-artifact@v7
+    - uses: check-spelling/checkout-merge@162501326ecbc16584b42b58cecadc367ad1bb33 # v0.0.9

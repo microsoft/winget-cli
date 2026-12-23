@@ -170,6 +170,23 @@ namespace AppInstaller::CLI::Workflow
             sourceItr->Packages.emplace_back(std::move(exportPackage));
         }
 
+        for (auto& source : exportedSources)
+        {
+            auto& packages = source.Packages;
+            std::stable_sort(packages.begin(), packages.end(), [](const auto& left, const auto& right)
+                {
+                    return left.Id < right.Id;
+                });
+
+            if (!includeVersions)
+            {
+                packages.erase(std::unique(packages.begin(), packages.end(), [](const auto& left, const auto& right)
+                    {
+                        return left.Id.get() == right.Id.get();
+                    }), packages.end());
+            }
+        }
+
         context.Add<Execution::Data::PackageCollection>(std::move(exportedPackages));
     }
 
@@ -177,7 +194,7 @@ namespace AppInstaller::CLI::Workflow
     {
         auto packages = PackagesJson::CreateJson(context.Get<Execution::Data::PackageCollection>());
 
-        std::filesystem::path outputFilePath{ context.Args.GetArg(Execution::Args::Type::OutputFile) };
+        std::filesystem::path outputFilePath{ Utility::ConvertToUTF16(context.Args.GetArg(Execution::Args::Type::OutputFile)) };
 
         // GetFileAttributesW returns INVALID_FILE_ATTRIBUTES for nonexistent files, so no separate exists() check is needed.
         DWORD attrs = GetFileAttributesW(outputFilePath.c_str());

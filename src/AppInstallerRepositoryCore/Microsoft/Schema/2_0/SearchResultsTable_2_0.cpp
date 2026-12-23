@@ -241,6 +241,9 @@ namespace AppInstaller::Repository::Microsoft::Schema::V2_0
         case PackageMatchField::Name:
             result.push_back(PackagesTable::BuildSearchStatement(builder, PackagesTable::NameColumn::Name, manifestAlias, valueAlias, useLike));
             break;
+        case PackageMatchField::NormalizedName:
+            result.push_back(NormalizedPackageNameTable::BuildSearchStatement(builder, manifestAlias, valueAlias, useLike));
+            break;
         case PackageMatchField::Moniker:
             result.push_back(PackagesTable::BuildSearchStatement(builder, PackagesTable::MonikerColumn::Name, manifestAlias, valueAlias, useLike));
             break;
