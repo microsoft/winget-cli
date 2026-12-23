@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
 #include <ISource.h>
 #include <AppInstallerRuntime.h>
 #include <AppInstallerStrings.h>
@@ -279,6 +280,73 @@ TEST_CASE("ARPHelper_DetermineVersion_Unknown", "[arphelper][list]")
 
     auto result = helper.DetermineVersion(key);
     REQUIRE(result == Version::CreateUnknown().ToString());
+}
+
+TEST_CASE("ARPHelper_PopulateIndexFromARP_UpgradeCodes", "[arphelper][list]")
+{
+    ARPHelper helper;
+    auto arpRoot = RegCreateVolatileTestRoot();
+    ARPEntry entry("{FECAFEB5-8D0E-4AE4-8FA0-745BAA835C35}", "Test MSI", "1.0");
+    entry.WindowsInstaller = true;
+    AddARPEntryToKey(arpRoot.get(), helper, entry);
+    TestHook::SetGetARPKey_Override arpOverride([&](ScopeEnum, Architecture architecture)
+        {
+            return architecture == GetApplicableArchitectures().front() ? Registry::Key(arpRoot.get()) : Registry::Key{};
+        });
+
+    auto upgradeCodesRoot = RegCreateVolatileTestRoot();
+    auto upgradeCode = RegCreateVolatileSubKey(upgradeCodesRoot.get(), L"11111111222233334444555555555555");
+    SetRegistryValue(upgradeCode.get(), L"5BEFACEFE0D84EA4F80A47B5AA38C553", L"");
+    size_t readCount = 0;
+    bool failFirstRead = false;
+    TestHook::SetGetUpgradeCodesKey_Override upgradeCodesOverride([&]()
+        {
+            ++readCount;
+            if (failFirstRead && readCount == 1)
+            {
+                return Registry::Key{};
+            }
+            return Registry::Key(upgradeCodesRoot.get());
+        });
+
+    SearchRequest request;
+    request.Inclusions.emplace_back(PackageMatchField::UpgradeCode, MatchType::Exact, "{11111111-2222-3333-4444-555555555555}");
+    auto index = CreateMemoryIndex();
+
+    SECTION("Both scopes share one read per index")
+    {
+        helper.PopulateIndexFromARP(index, ScopeEnum::Unknown);
+        REQUIRE(readCount == 1);
+        REQUIRE(index.Search(request).Matches.size() == 2);
+
+        auto rebuiltIndex = CreateMemoryIndex();
+        helper.PopulateIndexFromARP(rebuiltIndex, ScopeEnum::Unknown);
+        REQUIRE(readCount == 2);
+        REQUIRE(rebuiltIndex.Search(request).Matches.size() == 2);
+    }
+
+    SECTION("The user scope retries if the machine scope could not read the key")
+    {
+        failFirstRead = true;
+        helper.PopulateIndexFromARP(index, ScopeEnum::Unknown);
+        REQUIRE(readCount == 2);
+        REQUIRE(index.Search({}).Matches.size() == 2);
+        auto result = index.Search(request);
+        REQUIRE(result.Matches.size() == 1);
+        VerifyMetadataString(index.GetMetadataByManifestId(result.Matches[0].first), PackageVersionMetadata::InstalledScope, "User");
+    }
+
+    SECTION("A single scope reads the key once")
+    {
+        const auto scope = GENERATE(ScopeEnum::Machine, ScopeEnum::User);
+        CAPTURE(scope);
+        helper.PopulateIndexFromARP(index, scope);
+        REQUIRE(readCount == 1);
+        REQUIRE(index.Search({}).Matches.size() == 1);
+        auto result = index.Search(request);
+        REQUIRE(result.Matches.size() == 1);
+        VerifyMetadataString(index.GetMetadataByManifestId(result.Matches[0].first), PackageVersionMetadata::InstalledScope, std::string{ ScopeToString(scope) });
+    }
 }
 
 TEST_CASE("ARPHelper_PopulateIndexFromKey_Single", "[arphelper][list]")

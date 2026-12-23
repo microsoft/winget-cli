@@ -8,6 +8,15 @@ namespace AppInstaller::Repository::Microsoft
 {
     using namespace AppInstaller::Registry::Portable;
 
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    static std::function<Registry::Key()> s_GetUpgradeCodesKey_Override;
+
+    void SetGetUpgradeCodesKeyOverride(std::function<Registry::Key()> value)
+    {
+        s_GetUpgradeCodesKey_Override = std::move(value);
+    }
+#endif
+
     namespace
     {
         // "Unpacks" a GUID in the format used by the UpgradesCode registry key into the usual format.
@@ -59,6 +68,18 @@ namespace AppInstaller::Repository::Microsoft
             return unpacked;
         }
 
+        Registry::Key GetUpgradeCodesKey()
+        {
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            if (s_GetUpgradeCodesKey_Override)
+            {
+                return s_GetUpgradeCodesKey_Override();
+            }
+#endif
+            // There is no UpgradeCodes key on the x86 view of the registry
+            return Registry::Key::OpenIfExists(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UpgradeCodes", 0, KEY_READ | KEY_WOW64_64KEY);
+        }
+
         // Keep partial results for the current scope, but only reuse a complete mapping.
         bool ReadUpgradeCodes(std::map<std::string, std::string>& upgradeCodes)
         {
@@ -79,8 +100,7 @@ namespace AppInstaller::Repository::Microsoft
 
             try
             {
-                // There is no UpgradeCodes key on the x86 view of the registry
-                Registry::Key upgradeCodesKey = Registry::Key::OpenIfExists(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UpgradeCodes", 0, KEY_READ | KEY_WOW64_64KEY);
+                Registry::Key upgradeCodesKey = GetUpgradeCodesKey();
 
                 if (upgradeCodesKey)
                 {

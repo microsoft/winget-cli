@@ -49,6 +49,7 @@ namespace AppInstaller
 
         using GetARPKeyFunc = std::function<Registry::Key(Manifest::ScopeEnum, Utility::Architecture)>;
         void SetGetARPKeyOverride(GetARPKeyFunc value);
+        void SetGetUpgradeCodesKeyOverride(std::function<Registry::Key()> value);
 
         using GetFontRegistryRootFunc = std::function<Registry::Key(Manifest::ScopeEnum)>;
         void TestHook_SetGetFontRegistryRootFunc(GetFontRegistryRootFunc value);
@@ -251,6 +252,19 @@ namespace TestHook
         }
 
     private:
+    };
+
+    struct SetGetUpgradeCodesKey_Override
+    {
+        SetGetUpgradeCodesKey_Override(std::function<AppInstaller::Registry::Key()> function)
+        {
+            AppInstaller::Repository::Microsoft::SetGetUpgradeCodesKeyOverride(std::move(function));
+        }
+
+        ~SetGetUpgradeCodesKey_Override()
+        {
+            AppInstaller::Repository::Microsoft::SetGetUpgradeCodesKeyOverride({});
+        }
     };
 
     struct SetRegisterForRestartResult_Override
