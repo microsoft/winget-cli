@@ -165,6 +165,25 @@ TEST_CASE("SQLiteIndexSource_Versions", "[sqliteindexsource]")
     }
 }
 
+TEST_CASE("SQLiteIndexSource_ArpVersionRangesValidationCapability", "[sqliteindexsource]")
+{
+    TempFile tempFile{ "repolibtest_tempdb"s, ".db"s };
+    INFO("Using temporary file named: " << tempFile.GetPath());
+
+    SourceDetails details;
+    Manifest manifest;
+    std::string relativePath;
+    std::shared_ptr<SQLiteIndexSource> source = SimpleTestSetup(tempFile, details, manifest, relativePath);
+
+    SearchRequest request;
+    request.Query = RequestMatch(MatchType::Exact, manifest.Id);
+
+    auto results = source->Search(request);
+    REQUIRE(results.Matches.size() == 1);
+    auto package = results.Matches[0].Package->GetAvailable()[0];
+    REQUIRE(package->HasValidatedNonOverlappingArpVersionRanges() == (source->GetIndex().GetVersion().MajorVersion == 2));
+}
+
 TEST_CASE("SQLiteIndexSource_GetManifest", "[sqliteindexsource]")
 {
     TempFile tempFile{ "repolibtest_tempdb"s, ".db"s };

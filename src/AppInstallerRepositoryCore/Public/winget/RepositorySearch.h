@@ -369,6 +369,9 @@ namespace AppInstaller::Repository
         // Gets the source that this package is from.
         virtual Source GetSource() const = 0;
 
+        // Returns true if this package's ARP version ranges were validated to not overlap.
+        virtual bool HasValidatedNonOverlappingArpVersionRanges() const { return false; }
+
         // Determines if the given IPackage refers to the same package as this one.
         virtual bool IsSame(const IPackage*) const = 0;
 

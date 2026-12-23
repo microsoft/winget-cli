@@ -156,6 +156,18 @@ namespace AppInstaller::Repository
                 {
                     return installedVersion;
                 }
+
+                if (availablePackage->HasValidatedNonOverlappingArpVersionRanges() && !arpMinVersion.empty() && !arpMaxVersion.empty())
+                {
+                    Utility::Version manifestVersion{ version };
+                    Utility::VersionRange latestArpVersionRange{ Utility::Version{ arpMinVersion }, Utility::Version{ arpMaxVersion } };
+                    Utility::Version installed{ installedVersion };
+
+                    if (!manifestVersion.IsUnknown() && !latestArpVersionRange.IsSameAsSingleVersion(manifestVersion) && latestArpVersionRange.ContainsVersion(installed))
+                    {
+                        return manifestVersion.ToString();
+                    }
+                }
             }
 
             // Stores raw versions value strings to run a preliminary check whether version mapping is needed.

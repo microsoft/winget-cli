@@ -32,6 +32,8 @@ namespace AppInstaller::Repository::Microsoft::details::V2
 
         Source GetSource() const override;
 
+        bool HasValidatedNonOverlappingArpVersionRanges() const override { return true; }
+
         bool IsSame(const IPackage* other) const override;
 
         const void* CastTo(IPackageType type) const override;

@@ -291,6 +291,11 @@ namespace TestCommon
         return std::const_pointer_cast<TestPackage::ISource>(Source.lock());
     }
 
+    bool TestPackage::HasValidatedNonOverlappingArpVersionRanges() const
+    {
+        return ArpVersionRangesAreValidated;
+    }
+
     bool TestPackage::IsSame(const IPackage* other) const
     {
         if (IsSameOverride)

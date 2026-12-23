@@ -131,6 +131,15 @@ struct TestManifestHelper
         return *this;
     }
 
+    TestManifestHelper& WithDisplayVersionRange(std::string_view minVersion, std::string_view maxVersion)
+    {
+        auto& entries = m_manifest.Installers[0].AppsAndFeaturesEntries;
+        entries.resize(2);
+        entries[0].DisplayVersion = minVersion;
+        entries[1].DisplayVersion = maxVersion;
+        return *this;
+    }
+
     operator const Manifest::Manifest& () const
     {
         return m_manifest;
@@ -236,6 +245,13 @@ struct TestPackageHelper
     {
         THROW_HR_IF(E_UNEXPECTED, m_manifestHelpers.size() != 1);
         m_manifestHelpers[0].WithDisplayVersion(version);
+        return *this;
+    }
+
+    TestPackageHelper& WithDisplayVersionRange(std::string_view minVersion, std::string_view maxVersion)
+    {
+        THROW_HR_IF(E_UNEXPECTED, m_manifestHelpers.size() != 1);
+        m_manifestHelpers[0].WithDisplayVersionRange(minVersion, maxVersion);
         return *this;
     }
 
@@ -2411,4 +2427,227 @@ TEST_CASE("CompositeSource_RestRetrieval_ManifestNamePublisherPairs", "[RestSour
         REQUIRE(result.Matches[0].Package->GetAvailable().size() == 1);
     }
     REQUIRE(setup.ManifestRequests == 1);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_LatestRangeAvoidsVersionData", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("2.5").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("10.0").WithDisplayVersionRange("2.0", "2.9");
+    availablePackage.MakeManifest().WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("9.0").WithDisplayVersionRange("1.0", "1.9");
+    auto availableCompositePackage = availablePackage.ToPackage();
+    availableCompositePackage->Available[0]->ArpVersionRangesAreValidated = true;
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == "10.0");
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData == 0);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_UnvalidatedRangesUseFullScan", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("1.5").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("10.0").WithDisplayVersionRange("2.0", "2.9");
+    availablePackage.MakeManifest().WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("9.0").WithDisplayVersionRange("1.0", "1.9");
+    auto availableCompositePackage = availablePackage.ToPackage();
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == "9.0");
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData > 0);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_NonmatchingLatestRangeKeepsApproximateVersion", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("3.0").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("10.0").WithDisplayVersionRange("4.0", "4.9");
+    availablePackage.MakeManifest().WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("2.0").WithDisplayVersionRange("1.0", "1.9");
+    auto availableCompositePackage = availablePackage.ToPackage();
+    availableCompositePackage->Available[0]->ArpVersionRangesAreValidated = true;
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    const Version latestVersion{ "10.0" };
+    const auto expectedApproximateVersion = Version{ latestVersion, Version::ApproximateComparator::LessThan }.ToString();
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == expectedApproximateVersion);
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData > 0);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_MissingLatestRangeKeepsInstalledVersion", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("1.5").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("10.0");
+    availablePackage.MakeManifest().WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("9.0").WithDisplayVersionRange("1.0", "1.9");
+    auto availableCompositePackage = availablePackage.ToPackage();
+    availableCompositePackage->Available[0]->ArpVersionRangesAreValidated = true;
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == "1.5");
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData == 0);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_EquivalentDisplayVersionKeepsOriginalText", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("1.0.0").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("1.0").WithDisplayVersionRange("1.0.0", "1.0.0");
+    auto availableCompositePackage = availablePackage.ToPackage();
+    availableCompositePackage->Available[0]->ArpVersionRangesAreValidated = true;
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == "1.0.0");
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData > 0);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_OverlappingRangesRemainRejected", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("2.5").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("10.0").WithDisplayVersionRange("1.0", "3.0");
+    availablePackage.MakeManifest().WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("9.0").WithDisplayVersionRange("2.0", "4.0");
+    auto availableCompositePackage = availablePackage.ToPackage();
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    REQUIRE_THROWS_HR(setup.Search(true), E_INVALIDARG);
+}
+
+TEST_CASE("CompositeSource_MappedVersions_UnknownLatestVersionUsesFullScan", "[CompositeSource]")
+{
+    const std::string installedId = "Installed.Id";
+    const std::string availableId = "Available.Id";
+    const std::string pfn = "MY_PFN";
+    const auto installerType = Manifest::InstallerTypeEnum::Exe;
+
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(
+        setup.MakeInstalled().WithId(installedId).WithPFN(pfn).WithVersion("2.5").WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
+
+    auto availablePackage = setup.MakeAvailable();
+    availablePackage.WithId(availableId).WithType(installerType).WithPFN(pfn).WithVersion("Unknown").WithDisplayVersionRange("2.0", "2.9");
+    auto availableCompositePackage = availablePackage.ToPackage();
+    availableCompositePackage->Available[0]->ArpVersionRangesAreValidated = true;
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(availableCompositePackage, Criteria());
+        return result;
+    };
+
+    SearchResult result = setup.Search(true);
+
+    REQUIRE(result.Matches.size() == 1);
+    auto installedPackage = result.Matches[0].Package->GetInstalled();
+    REQUIRE(installedPackage);
+    REQUIRE(installedPackage->GetLatestVersion()->GetProperty(PackageVersionProperty::Version) == "2.5");
+    REQUIRE(setup.Available->CountOfCallsRequiringVersionData > 0);
 }
