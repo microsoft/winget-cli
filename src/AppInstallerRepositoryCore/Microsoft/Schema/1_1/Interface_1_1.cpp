@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "Microsoft/Schema/1_1/Interface.h"
 
+#include "Microsoft/Schema/1_0/OneToOneTable.h"
 #include "Microsoft/Schema/1_0/IdTable.h"
 #include "Microsoft/Schema/1_0/NameTable.h"
 #include "Microsoft/Schema/1_0/MonikerTable.h"
@@ -235,6 +236,17 @@ namespace AppInstaller::Repository::Microsoft::Schema::V1_1
         for (auto& filter : request.Filters)
         {
             foldIfNeeded(filter);
+        }
+
+        const bool isSinglePfnCorrelation = request.Purpose == SearchPurpose::CorrelationToAvailable &&
+            !request.Query && request.Filters.empty() && request.Inclusions.size() == 1 &&
+            request.Inclusions.front().Field == PackageMatchField::PackageFamilyName &&
+            request.Inclusions.front().Type == MatchType::Exact;
+
+        using PackageFamilyNameValues = V1_0::OneToOneTable<PackageFamilyNameTable>;
+        if (isSinglePfnCorrelation && !PackageFamilyNameValues::SelectIdByValue(connection, request.Inclusions.front().Value))
+        {
+            return {};
         }
 
         return V1_0::Interface::Search(connection, request);
