@@ -299,12 +299,17 @@ TEST_CASE("ARPHelper_PopulateIndexFromARP_UpgradeCodes", "[arphelper][list]")
     SetRegistryValue(upgradeCode.get(), L"5BEFACEFE0D84EA4F80A47B5AA38C553", L"");
     size_t readCount = 0;
     bool failFirstRead = false;
+    Registry::Key retryUpgradeCodesKey;
     TestHook::SetGetUpgradeCodesKey_Override upgradeCodesOverride([&]()
         {
             ++readCount;
             if (failFirstRead && readCount == 1)
             {
                 return Registry::Key{};
+            }
+            if (readCount > 1 && retryUpgradeCodesKey)
+            {
+                return retryUpgradeCodesKey;
             }
             return Registry::Key(upgradeCodesRoot.get());
         });
@@ -334,6 +339,27 @@ TEST_CASE("ARPHelper_PopulateIndexFromARP_UpgradeCodes", "[arphelper][list]")
         auto result = index.Search(request);
         REQUIRE(result.Matches.size() == 1);
         VerifyMetadataString(index.GetMetadataByManifestId(result.Matches[0].first), PackageVersionMetadata::InstalledScope, "User");
+    }
+
+    SECTION("The user scope retries if a read fails partway through")
+    {
+        const std::string_view unreadableUpgradeCodeName = "66666666777788889999000000000000"sv;
+        auto unreadableUpgradeCode = RegCreateVolatileSubKey(upgradeCodesRoot.get(), Utility::ConvertToUTF16(unreadableUpgradeCodeName));
+        SetRegistryValue(unreadableUpgradeCode.get(), L"5BEFACEFE0D84EA4F80A47B5AA38C553", L"");
+        TestHook::SetBeforeReadUpgradeCode_Override beforeReadUpgradeCodeOverride([&](std::string_view upgradeCodeName)
+            {
+                THROW_HR_IF(E_FAIL, upgradeCodeName == unreadableUpgradeCodeName);
+            });
+
+        auto emptyRetryUpgradeCodesRoot = RegCreateVolatileTestRoot();
+        retryUpgradeCodesKey = Registry::Key(emptyRetryUpgradeCodesRoot.get());
+
+        helper.PopulateIndexFromARP(index, ScopeEnum::Unknown);
+        REQUIRE(readCount == 2);
+        REQUIRE(index.Search({}).Matches.size() == 2);
+        auto result = index.Search(request);
+        REQUIRE(result.Matches.size() == 1);
+        VerifyMetadataString(index.GetMetadataByManifestId(result.Matches[0].first), PackageVersionMetadata::InstalledScope, "Machine");
     }
 
     SECTION("A single scope reads the key once")

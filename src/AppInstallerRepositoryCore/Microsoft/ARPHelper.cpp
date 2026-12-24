@@ -10,10 +10,16 @@ namespace AppInstaller::Repository::Microsoft
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
     static std::function<Registry::Key()> s_GetUpgradeCodesKey_Override;
+    static std::function<void(std::string_view)> s_BeforeReadUpgradeCode_Override;
 
     void SetGetUpgradeCodesKeyOverride(std::function<Registry::Key()> value)
     {
         s_GetUpgradeCodesKey_Override = std::move(value);
+    }
+
+    void SetBeforeReadUpgradeCodeOverride(std::function<void(std::string_view)> value)
+    {
+        s_BeforeReadUpgradeCode_Override = std::move(value);
     }
 #endif
 
@@ -112,6 +118,12 @@ namespace AppInstaller::Repository::Microsoft
                         try
                         {
                             keyName = upgradeCodeKeyRef.Name();
+#ifndef AICLI_DISABLE_TEST_HOOKS
+                            if (s_BeforeReadUpgradeCode_Override)
+                            {
+                                s_BeforeReadUpgradeCode_Override(keyName);
+                            }
+#endif
                             auto upgradeCode = TryUnpackUpgradeCodeGuid(keyName);
                             if (upgradeCode)
                             {
