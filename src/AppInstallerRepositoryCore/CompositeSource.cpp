@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "CompositeSource.h"
-#include "Microsoft/PreIndexedPackageSourceFactory.h"
 #include <winget/ExperimentalFeature.h>
 
 using namespace AppInstaller::Settings;
@@ -1472,15 +1471,6 @@ namespace AppInstaller::Repository
             SearchResult installedResult = m_installedSource.Search(request);
             result.Truncated = installedResult.Truncated;
 
-            struct SourceCorrelation
-            {
-                bool TrackingEmpty = false;
-                std::optional<std::shared_ptr<ICompositePackage>> AvailablePackage;
-            };
-
-            CompositeResult::PackageData previousPackageData;
-            std::vector<SourceCorrelation> previousCorrelations(m_availableSources.size());
-
             for (auto&& match : installedResult.Matches)
             {
                 if (!match.Package)
@@ -1489,7 +1479,6 @@ namespace AppInstaller::Repository
                     AICLI_LOG(Repo, Warning, << "CompositeSource: The match of the package (matched on " <<
                         ToString(match.MatchCriteria.Field) << " => '" << match.MatchCriteria.Value <<
                         "') was null and is being dropped from the results.");
-                    previousPackageData = {};
                     continue;
                 }
 
@@ -1503,7 +1492,6 @@ namespace AppInstaller::Repository
                     // that break their entire experience, lets log a few things and then ignore this match.
                     AICLI_LOG(Repo, Warning, << "CompositeSource: The installed version of the package '" <<
                         match.Package->GetProperty(PackageProperty::Id) << "' was null and is being dropped from the results.");
-                    previousPackageData = {};
                     continue;
                 }
 
@@ -1515,27 +1503,14 @@ namespace AppInstaller::Repository
                     SearchRequest systemReferenceSearch = installedPackageData.CreateInclusionsSearchRequest(SearchPurpose::CorrelationToAvailable);
                     AICLI_LOG(Repo, Verbose, << "Finding available package from installed package using system reference search: " << systemReferenceSearch.ToString());
 
-                    const bool sameReferences = installedPackageData.SystemReferenceStrings == previousPackageData.SystemReferenceStrings;
-
                     // Search sources and add to result
-                    for (size_t sourceIndex = 0; sourceIndex < m_availableSources.size(); ++sourceIndex)
+                    for (const auto& source : m_availableSources)
                     {
-                        const auto& source = m_availableSources[sourceIndex];
                         AICLI_LOG(Repo, Verbose, << " ... searching source: " << source.GetDetails().Name << " [" << source.GetIdentifier() << ']');
 
-                        auto& previous = previousCorrelations[sourceIndex];
-                        if (!sameReferences)
-                        {
-                            previous = {};
-                        }
-
                         // Find the tracking result with the latest timestamp.
-                        SearchResult trackingResult;
-                        if (!previous.TrackingEmpty)
-                        {
-                            trackingResult = source.GetTrackingCatalog().Search(systemReferenceSearch);
-                            previous.TrackingEmpty = trackingResult.Matches.empty() && trackingResult.Failures.empty() && !trackingResult.Truncated;
-                        }
+                        auto trackingCatalog = source.GetTrackingCatalog();
+                        SearchResult trackingResult = trackingCatalog.Search(systemReferenceSearch);
 
                         std::shared_ptr<IPackage> trackingPackage;
                         std::chrono::system_clock::time_point trackingPackageTime;
@@ -1560,29 +1535,20 @@ namespace AppInstaller::Repository
                         }
 
                         // Attempt to correlate local packages against this source if supported.
-                        std::shared_ptr<ICompositePackage> availablePackage;
-                        if (previous.AvailablePackage && result.Failures.empty())
+                        SearchResult availableResult;
+                        if (source.GetDetails().SupportInstalledSearchCorrelation)
                         {
-                            availablePackage = *previous.AvailablePackage;
+                            availableResult = result.SearchAndHandleFailures(source, systemReferenceSearch);
                         }
-                        else if (source.GetDetails().SupportInstalledSearchCorrelation)
-                        {
-                            auto availableResult = result.SearchAndHandleFailures(source, systemReferenceSearch);
-                            availablePackage = GetMatchingPackage(availableResult.Matches,
-                                [&]() {
-                                    AICLI_LOG(Repo, Info,
-                                    << "Found multiple matches for installed package [" << installedPackage->GetProperty(PackageProperty::Id) <<
-                                    "] in source [" << source.GetIdentifier() << "] when searching for [" << systemReferenceSearch.ToString() << "]");
-                                }, [&] {
-                                    AICLI_LOG(Repo, Warning, << "  Appropriate available package could not be determined");
-                                });
 
-                            if (source.GetDetails().Type == Microsoft::PreIndexedPackageSourceFactory::Type() &&
-                                result.Failures.empty() && !availableResult.Truncated && availableResult.Matches.size() <= 1)
-                            {
-                                previous.AvailablePackage = availablePackage;
-                            }
-                        }
+                        auto availablePackage = GetMatchingPackage(availableResult.Matches,
+                            [&]() {
+                                AICLI_LOG(Repo, Info,
+                                << "Found multiple matches for installed package [" << installedPackage->GetProperty(PackageProperty::Id) <<
+                                "] in source [" << source.GetIdentifier() << "] when searching for [" << systemReferenceSearch.ToString() << "]");
+                            }, [&] {
+                                AICLI_LOG(Repo, Warning, << "  Appropriate available package could not be determined");
+                            });
 
                         if (trackingPackage)
                         {
@@ -1611,8 +1577,6 @@ namespace AppInstaller::Repository
                         }
                     }
                 }
-
-                previousPackageData = std::move(installedPackageData);
 
                 // Move the installed result into the composite result
                 result.Matches.emplace_back(std::move(compositePackage), std::move(match.MatchCriteria));

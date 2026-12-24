@@ -6,7 +6,6 @@
 #include "TestHooks.h"
 #include "TestRestRequestHandler.h"
 #include <CompositeSource.h>
-#include <Microsoft/PreIndexedPackageSourceFactory.h>
 #include <Microsoft/SQLiteIndexSource.h>
 #include <Microsoft/PinningIndex.h>
 #include <PackageTrackingCatalogSourceFactory.h>
@@ -343,20 +342,6 @@ struct CompositeWithTrackingTestSetup : public CompositeTestSetup
 
     TestSourceFactory TrackingFactory;
     std::shared_ptr<SQLiteIndexSource> Tracking;
-};
-
-struct CountingTrackingSource : public SQLiteIndexSource
-{
-    CountingTrackingSource() : SQLiteIndexSource(SourceDetails{}, SQLiteIndex::CreateNew(SQLITE_MEMORY_DB_CONNECTION_TARGET)) {}
-
-    SearchResult Search(const SearchRequest&) const override
-    {
-        ++SearchCount;
-        return Result;
-    }
-
-    SearchResult Result;
-    mutable size_t SearchCount = 0;
 };
 
 bool SearchRequestIncludes(const std::vector<PackageMatchFilter>& filters, PackageMatchField field, MatchType type, std::optional<std::string> value = {})
@@ -2178,21 +2163,8 @@ TEST_CASE("CompositeSource_MappedVersions_ProperSorting", "[CompositeSource]")
     setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithId(installedID).WithPFN(pfn).WithVersion(version1).WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
     setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithId(installedID).WithPFN(pfn).WithVersion(version2).WithMetadata(PackageVersionMetadata::InstalledType, "exe"), Criteria());
 
-    size_t expectedSearches = 0;
-    SECTION("Separate correlations")
-    {
-        expectedSearches = 2;
-    }
-    SECTION("Reused local correlation")
-    {
-        setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-        expectedSearches = 1;
-    }
-
-    size_t searches = 0;
     setup.Available->SearchFunction = [&](const SearchRequest&)
         {
-            ++searches;
             auto package = setup.MakeAvailable();
             package.WithId(availableID).WithType(type).WithPFN(pfn).WithVersion(versionMapped1).WithDisplayVersion(version1);
             package.MakeManifest().WithId(availableID).WithType(type).WithPFN(pfn).WithVersion(versionMapped2).WithDisplayVersion(version2);
@@ -2204,7 +2176,6 @@ TEST_CASE("CompositeSource_MappedVersions_ProperSorting", "[CompositeSource]")
 
     SearchResult result = setup.Search(true);
 
-    REQUIRE(searches == expectedSearches);
     REQUIRE(result.Matches.size() == 1);
     auto package = result.Matches[0].Package;
     REQUIRE(package);
@@ -2214,224 +2185,6 @@ TEST_CASE("CompositeSource_MappedVersions_ProperSorting", "[CompositeSource]")
     REQUIRE(installedVersions.size() == 2);
     REQUIRE(installedVersions[0].Version == versionMapped2);
     REQUIRE(installedVersions[1].Version == versionMapped1);
-}
-
-TEST_CASE("CompositeSource_CorrelationSearch_AdjacentReferencesOnly", "[CompositeSource]")
-{
-    CompositeWithTrackingTestSetup setup;
-    auto tracking = std::make_shared<CountingTrackingSource>();
-    setup.Tracking = tracking;
-    setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-    auto& matches = setup.Installed->Everything.Matches;
-    for (auto name : { "APP", "app", "app", "other", "app" })
-    {
-        matches.emplace_back(setup.MakeInstalled().WithPFN("pfn").WithDefaultName(name), Criteria());
-    }
-
-    size_t trackingSearchesPerRun = matches.size();
-    SECTION("Empty tracking catalog")
-    {
-        trackingSearchesPerRun = 3;
-    }
-    SECTION("Tracking failure")
-    {
-        tracking->Result.Failures.push_back({ "Tracking", std::make_exception_ptr(E_FAIL) });
-    }
-    SECTION("Truncated tracking result")
-    {
-        tracking->Result.Truncated = true;
-    }
-
-    size_t searches = 0;
-    setup.Available->SearchFunction = [&](const SearchRequest&)
-    {
-        ++searches;
-        return SearchResult{};
-    };
-
-    for (size_t run = 1; run <= 2; ++run)
-    {
-        auto result = setup.Search();
-        REQUIRE(searches == 3 * run);
-        REQUIRE(tracking->SearchCount == trackingSearchesPerRun * run);
-        REQUIRE(result.Matches.size() == matches.size());
-        REQUIRE(result.Failures.empty());
-    }
-}
-
-TEST_CASE("CompositeSource_CorrelationSearch_ReusesLocalMatchButQueriesRemote", "[CompositeSource]")
-{
-    CompositeWithTrackingTestSetup setup;
-    auto tracking = std::make_shared<CountingTrackingSource>();
-    setup.Tracking = tracking;
-    setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-    auto remote = std::make_shared<ComponentTestSource>("Remote");
-    remote->Details.Type = "Microsoft.Rest";
-    setup.Composite.AddAvailableSource(Source{ remote });
-    for (auto version : { "1.0", "2.0", "3.0" })
-    {
-        setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithVersion(version).WithPFN("pfn"), Criteria());
-    }
-
-    size_t localSearches = 0;
-    setup.Available->SearchFunction = [&](const SearchRequest&)
-    {
-        ++localSearches;
-        SearchResult result;
-        result.Matches.emplace_back(setup.MakeAvailable().WithVersion("4.0"), Criteria());
-        return result;
-    };
-    size_t remoteSearches = 0;
-    remote->SearchFunction = [&](const SearchRequest&)
-    {
-        ++remoteSearches;
-        return SearchResult{};
-    };
-
-    auto result = setup.Search();
-    REQUIRE(localSearches == 1);
-    REQUIRE(remoteSearches == 3);
-    REQUIRE(tracking->SearchCount == 2);
-    REQUIRE(result.Matches.size() == 1);
-    auto package = result.Matches[0].Package;
-    REQUIRE(package->GetInstalled()->GetVersionKeys().size() == 3);
-    auto available = package->GetAvailable();
-    REQUIRE(available.size() == 1);
-    REQUIRE(available[0]->GetSource().GetIdentifier() == setup.Available->Details.Identifier);
-    REQUIRE(available[0]->GetLatestVersion()->GetProperty(PackageVersionProperty::Version).get() == "4.0");
-}
-
-TEST_CASE("CompositeSource_CorrelationSearch_PrefersTrackedLocalMatch", "[CompositeSource]")
-{
-    CompositeWithTrackingTestSetup setup;
-    auto second = std::make_shared<ComponentTestSource>("Second");
-    setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-    second->Details.Type = PreIndexedPackageSourceFactory::Type();
-    setup.Composite.AddAvailableSource(Source{ second });
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn").WithVersion("1.0"), Criteria());
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn").WithVersion("2.0"), Criteria());
-
-    auto tracked = setup.MakeAvailable(second).WithPFN("pfn").WithId("Tracked.Id");
-    setup.Tracking->GetIndex().AddManifest(tracked);
-    auto empty = std::make_shared<CountingTrackingSource>();
-    setup.TrackingFactory.OnOpen = [&](const SourceDetails& details)
-    {
-        return details.Data == second->Details.Identifier ? setup.Tracking : empty;
-    };
-
-    size_t firstSearches = 0;
-    setup.Available->SearchFunction = [&](const SearchRequest&)
-    {
-        ++firstSearches;
-        SearchResult result;
-        result.Matches.emplace_back(setup.MakeAvailable().WithId("First.Id"), Criteria());
-        return result;
-    };
-    size_t secondSearches = 0;
-    second->SearchFunction = [&](const SearchRequest&)
-    {
-        ++secondSearches;
-        SearchResult result;
-        result.Matches.emplace_back(tracked, Criteria());
-        return result;
-    };
-
-    auto result = setup.Search();
-    REQUIRE(firstSearches == 1);
-    REQUIRE(secondSearches == 1);
-    REQUIRE(result.Matches.size() == 1);
-    auto package = result.Matches[0].Package;
-    REQUIRE(package->GetInstalled()->GetVersionKeys().size() == 2);
-    auto available = package->GetAvailable();
-    REQUIRE(available.size() == 2);
-    REQUIRE(available[0]->GetProperty(PackageProperty::Id).get() == "First.Id");
-    REQUIRE(available[1]->GetProperty(PackageProperty::Id).get() == "Tracked.Id");
-    REQUIRE(package->GetProperty(PackageProperty::Id).get() == "Tracked.Id");
-    REQUIRE(package->GetInstalled()->GetSource().GetIdentifier() == second->Details.Identifier);
-}
-
-TEST_CASE("CompositeSource_CorrelationSearch_RetriesIncompleteResults", "[CompositeSource]")
-{
-    CompositeTestSetup setup;
-    setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn"), Criteria());
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn"), Criteria());
-
-    SearchResult first;
-    bool throwOnFirstSearch = false;
-    SECTION("Exception")
-    {
-        throwOnFirstSearch = true;
-    }
-    SECTION("Failure")
-    {
-        first.Failures.push_back({ setup.Available->Details.Name, std::make_exception_ptr(E_FAIL) });
-    }
-    SECTION("Truncated")
-    {
-        first.Truncated = true;
-    }
-    SECTION("Multiple strong matches")
-    {
-        first.Matches.emplace_back(setup.MakeAvailable().WithId("A"), Criteria(PackageMatchField::PackageFamilyName));
-        first.Matches.emplace_back(setup.MakeAvailable().WithId("B"), Criteria(PackageMatchField::PackageFamilyName));
-    }
-
-    size_t searches = 0;
-    setup.Available->SearchFunction = [&](const SearchRequest&)
-    {
-        ++searches;
-        if (searches == 1)
-        {
-            THROW_HR_IF(E_FAIL, throwOnFirstSearch);
-            return first;
-        }
-        SearchResult result;
-        result.Matches.emplace_back(setup.MakeAvailable(), Criteria());
-        return result;
-    };
-
-    auto result = setup.Search();
-    REQUIRE(searches == 2);
-    REQUIRE(result.Matches.size() == 2);
-    REQUIRE(result.Matches[0].Package->GetAvailable().empty());
-    REQUIRE(result.Matches[1].Package->GetAvailable().size() == 1);
-    REQUIRE(result.Failures.size() == (throwOnFirstSearch ? 1 : first.Failures.size()));
-}
-
-TEST_CASE("CompositeSource_CorrelationSearch_RepeatsTrackingIdLookup", "[CompositeSource]")
-{
-    CompositeWithTrackingTestSetup setup;
-    setup.Available->Details.Type = PreIndexedPackageSourceFactory::Type();
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn").WithVersion("1.0"), Criteria());
-    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithPFN("pfn").WithVersion("2.0"), Criteria());
-    auto tracked = setup.MakeAvailable().WithPFN("pfn").WithId("Tracked.Id");
-    setup.Tracking->GetIndex().AddManifest(tracked);
-
-    size_t correlations = 0;
-    size_t idLookups = 0;
-    setup.Available->SearchFunction = [&](const SearchRequest& request)
-    {
-        SearchResult result;
-        if (request.Purpose == SearchPurpose::CorrelationToAvailable)
-        {
-            ++correlations;
-        }
-        else
-        {
-            ++idLookups;
-            RequireSearchRequestIncludes(request.Filters, PackageMatchField::Id, MatchType::CaseInsensitive, "Tracked.Id");
-            result.Matches.emplace_back(tracked, Criteria());
-        }
-        return result;
-    };
-
-    auto result = setup.Search();
-    REQUIRE(correlations == 1);
-    REQUIRE(idLookups == 2);
-    REQUIRE(result.Matches.size() == 1);
-    REQUIRE(result.Matches[0].Package->GetInstalled()->GetVersionKeys().size() == 2);
-    REQUIRE(result.Matches[0].Package->GetInstalled()->GetSource().GetIdentifier() == setup.Available->Details.Identifier);
 }
 
 struct RestCorrelationTestSetup : CompositeWithTrackingTestSetup
