@@ -1894,6 +1894,54 @@ TEST_CASE("CompositeSource_Pinning_UnpinnedLatestMultipleSources_DoesNotReadVers
     REQUIRE(secondAvailable->CountOfCallsRequiringVersionData == secondSourceVersionDataCalls);
 }
 
+TEST_CASE("CompositeSource_Pinning_LatestVersionFollowsInstalledChannelAcrossSources", "[CompositeSource][PinFlow]")
+{
+    TempFile indexFile("pinningIndex", ".db");
+    TestHook::SetPinningIndex_Override pinningIndexOverride(indexFile.GetPath());
+    TestUserSettings userSettings;
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithVersion("1.0"sv), Criteria());
+
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(setup.MakeAvailable().WithVersion("2.0"sv).WithChannel("Preview"), Criteria());
+        return result;
+    };
+
+    auto secondAvailable = std::make_shared<ComponentTestSource>("SecondTestSource");
+    setup.Composite.AddAvailableSource(Source{ secondAvailable });
+    secondAvailable->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(setup.MakeAvailable(secondAvailable).WithVersion("1.5"sv), Criteria());
+        return result;
+    };
+
+    auto pinningIndex = PinningIndex::OpenOrCreateDefault();
+    REQUIRE(pinningIndex);
+
+    auto result = setup.Search();
+    REQUIRE(result.Matches.size() == 1);
+    auto package = result.Matches[0].Package;
+    REQUIRE(package);
+    REQUIRE(package->GetAvailable().size() == 2);
+
+    PinningData pinningData{ PinningData::Disposition::ReadOnly };
+    REQUIRE(pinningData.IsDatabaseConnected());
+    auto installedVersion = GetInstalledVersion(package);
+    auto availableVersions = GetAvailableVersionsForInstalledVersion(package, installedVersion);
+    auto evaluator = pinningData.CreatePinStateEvaluator(PinBehavior::ConsiderPins, installedVersion);
+
+    auto latestAvailable = evaluator.GetLatestAvailableVersionForPins(availableVersions);
+
+    REQUIRE(latestAvailable);
+    CHECK(latestAvailable->GetProperty(PackageVersionProperty::Version).get() == "1.5");
+    CHECK(latestAvailable->GetProperty(PackageVersionProperty::Channel).get().empty());
+    CHECK(latestAvailable->GetSource().GetIdentifier() == secondAvailable->Details.Identifier);
+    CHECK(evaluator.IsUpdate(latestAvailable));
+}
+
 TEST_CASE("CompositeSource_Pinning_LatestVersionFollowsInstalledChannel", "[CompositeSource][PinFlow]")
 {
     TempFile indexFile("pinningIndex", ".db");
