@@ -2453,6 +2453,56 @@ TEST_CASE("SQLiteIndex_Search_PackageFamilyNameMatch", "[sqliteindex]")
     }
 }
 
+TEST_CASE("SQLiteIndex_Search_MissingPfnCorrelationSkipsTempTable", "[sqliteindex]")
+{
+    Connection connection = Connection::Create(SQLITE_MEMORY_DB_CONNECTION_TARGET, Connection::OpenDisposition::Create);
+    auto schema = Schema::CreateISQLiteIndex(SQLiteVersion{ 1, 1 });
+    schema->CreateTables(connection, SQLiteIndex::CreateOptions::None);
+
+    SearchRequest request;
+    request.Purpose = SearchPurpose::CorrelationToAvailable;
+    request.Inclusions.emplace_back(PackageMatchField::PackageFamilyName, MatchType::Exact, "MissingPFN");
+
+    auto tempSchemaVersion = Statement::Create(connection, "PRAGMA temp.schema_version");
+    REQUIRE(tempSchemaVersion.Step());
+    const int beforeSearch = tempSchemaVersion.GetColumn<int>(0);
+    tempSchemaVersion.Reset();
+
+    auto results = schema->Search(connection, request);
+
+    REQUIRE(results.Matches.empty());
+    REQUIRE_FALSE(results.Truncated);
+    REQUIRE(tempSchemaVersion.Step());
+    REQUIRE(tempSchemaVersion.GetColumn<int>(0) == beforeSearch);
+}
+
+TEST_CASE("SQLiteIndex_Search_PfnCorrelationMatches", "[sqliteindex]")
+{
+    SQLiteIndex index = SearchTestSetup(SQLITE_MEMORY_DB_CONNECTION_TARGET, {
+        { "Id1", "Name1", "Moniker", "Version", "Channel", {}, {}, "Path1", { "SharedPFN" }, {} },
+        { "Id2", "Name2", "Moniker", "Version", "Channel", {}, {}, "Path2", { "SharedPFN" }, {} },
+        });
+
+    SearchRequest request;
+    request.Purpose = SearchPurpose::CorrelationToAvailable;
+
+    SECTION("An exact match folds case and returns all packages with the same PFN")
+    {
+        request.Inclusions.emplace_back(PackageMatchField::PackageFamilyName, MatchType::Exact, "SHAREDpfn");
+        auto results = index.Search(request);
+        REQUIRE(results.Matches.size() == 2);
+    }
+
+    SECTION("A missing PFN does not exclude matches from other inclusions")
+    {
+        request.Inclusions.emplace_back(PackageMatchField::PackageFamilyName, MatchType::Exact, "MissingPFN");
+        request.Inclusions.emplace_back(PackageMatchField::Id, MatchType::Exact, "Id2");
+        auto results = index.Search(request);
+        REQUIRE(results.Matches.size() == 1);
+        REQUIRE(results.Matches[0].second.Field == PackageMatchField::Id);
+    }
+}
+
 TEST_CASE("SQLiteIndex_Search_ProductCodeMatch", "[sqliteindex]")
 {
     TempFile tempFile{ "repolibtest_tempdb"s, ".db"s };
