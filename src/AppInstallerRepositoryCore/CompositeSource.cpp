@@ -1181,14 +1181,13 @@ namespace AppInstaller::Repository
                         return hashString(value.SourceIdentifier) ^ (hashString(value.PackageIdentifier) << 1);
                     }
 
+                    bool IsEmpty() const noexcept
+                    {
+                        return SourceIdentifier.empty() && PackageIdentifier.empty();
+                    }
+
                     bool operator==(const InstalledResultFoldKey& other) const noexcept
                     {
-                        // Treat both empty as invalid and never equal
-                        if (SourceIdentifier.empty() && PackageIdentifier.empty())
-                        {
-                            return false;
-                        }
-
                         return SourceIdentifier == other.SourceIdentifier && PackageIdentifier == other.PackageIdentifier;
                     }
 
@@ -1199,17 +1198,14 @@ namespace AppInstaller::Repository
                 // The data for a package in the map
                 struct InstalledResultFoldData
                 {
-                    InstalledResultFoldData() = default;
-                    explicit InstalledResultFoldData(size_t primaryPackageIndex) : PrimaryPackageIndex(primaryPackageIndex) {}
-
                     std::optional<size_t> PrimaryPackageIndex;
                     std::vector<size_t> NonPrimaryPackageIndices;
                 };
 
                 std::unordered_map<InstalledResultFoldKey, InstalledResultFoldData, InstalledResultFoldKey> foldData;
+                std::vector<std::vector<InstalledResultFoldData*>> nonPrimaryFoldData(Matches.size());
 
                 // Attempt to fold all primary package matches first.
-                // Packages without primaries will still be indexed into the hash table.
                 for (size_t i = 0; i < Matches.size(); ++i)
                 {
                     CompositeResultMatch& currentMatch = Matches[i];
@@ -1219,37 +1215,40 @@ namespace AppInstaller::Repository
                     {
                         InstalledResultFoldKey key{ currentMatch.Package->GetPrimaryAvailablePackage() };
 
-                        auto itr = foldData.find(key);
-                        if (itr != foldData.end())
+                        if (key.IsEmpty())
                         {
-                            if (itr->second.PrimaryPackageIndex)
-                            {
-                                Matches[itr->second.PrimaryPackageIndex.value()].Package->FoldInstalledIn(currentMatch.Package);
-                                currentMatch.Package.reset();
-                            }
-                            else
-                            {
-                                itr->second.PrimaryPackageIndex = i;
-                            }
+                            continue;
+                        }
+
+                        auto& primaryIndex = foldData[std::move(key)].PrimaryPackageIndex;
+                        if (primaryIndex)
+                        {
+                            Matches[primaryIndex.value()].Package->FoldInstalledIn(currentMatch.Package);
+                            currentMatch.Package.reset();
                         }
                         else
                         {
-                            foldData[key] = InstalledResultFoldData{ i };
+                            primaryIndex = i;
                         }
                     }
                     else
                     {
+                        auto& availableFoldData = nonPrimaryFoldData[i];
                         for (const auto& availablePackage : currentMatch.Package->GetAvailablePackages())
                         {
                             InstalledResultFoldKey key{ availablePackage };
-
-                            auto itr = foldData.find(key);
-                            if (itr == foldData.end())
+                            if (key.IsEmpty())
                             {
-                                itr = foldData.insert({ key, {} }).first;
+                                availableFoldData.clear();
+                                break;
                             }
 
-                            itr->second.NonPrimaryPackageIndices.emplace_back(i);
+                            availableFoldData.emplace_back(&foldData[std::move(key)]);
+                        }
+
+                        for (auto* packageFoldData : availableFoldData)
+                        {
+                            packageFoldData->NonPrimaryPackageIndices.emplace_back(i);
                         }
                     }
                 }
@@ -1266,26 +1265,20 @@ namespace AppInstaller::Repository
                         continue;
                     }
 
-                    if (!currentMatch.Package->GetPrimaryAvailablePackage())
+                    const auto& availableFoldData = nonPrimaryFoldData[i];
+                    if (!availableFoldData.empty())
                     {
                         InstalledResultFoldData* latestPrimaryAvailable = nullptr;
-                        std::vector<InstalledResultFoldData*> availableFoldData;
 
-                        for (const auto& availablePackage : currentMatch.Package->GetAvailablePackages())
+                        for (auto* packageFoldData : availableFoldData)
                         {
-                            auto& packageFoldData = foldData.at(availablePackage);
-
-                            if (packageFoldData.PrimaryPackageIndex)
+                            if (packageFoldData->PrimaryPackageIndex)
                             {
                                 if (!latestPrimaryAvailable ||
-                                    Matches[latestPrimaryAvailable->PrimaryPackageIndex.value()].Package->GetTrackingPackageWriteTime() < Matches[packageFoldData.PrimaryPackageIndex.value()].Package->GetTrackingPackageWriteTime())
+                                    Matches[latestPrimaryAvailable->PrimaryPackageIndex.value()].Package->GetTrackingPackageWriteTime() < Matches[packageFoldData->PrimaryPackageIndex.value()].Package->GetTrackingPackageWriteTime())
                                 {
-                                    latestPrimaryAvailable = &packageFoldData;
+                                    latestPrimaryAvailable = packageFoldData;
                                 }
-                            }
-                            else
-                            {
-                                availableFoldData.emplace_back(&packageFoldData);
                             }
                         }
 

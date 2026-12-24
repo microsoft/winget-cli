@@ -152,6 +152,14 @@ namespace AppInstaller::Pinning
             return package->GetLatestVersion();
         }
 
+        std::shared_ptr<IPackageVersion> latestVersion = package->GetLatestVersion();
+        if (latestVersion &&
+            Utility::ICUCaseInsensitiveEquals(latestVersion->GetProperty(PackageVersionProperty::Channel).get(), m_installedVersion->GetChannel().ToString()) &&
+            EvaluatePinType(latestVersion) == Pinning::PinType::Unknown)
+        {
+            return latestVersion;
+        }
+
         auto availableVersionKeys = package->GetVersionKeys();
 
         // Skip until we find a version that isn't pinned
