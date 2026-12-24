@@ -1942,6 +1942,63 @@ TEST_CASE("CompositeSource_Pinning_LatestVersionFollowsInstalledChannelAcrossSou
     CHECK(evaluator.IsUpdate(latestAvailable));
 }
 
+TEST_CASE("CompositeSource_Pinning_SkipsSourceWithNoLatestVersion", "[CompositeSource][PinFlow]")
+{
+    TempFile indexFile("pinningIndex", ".db");
+    TestHook::SetPinningIndex_Override pinningIndexOverride(indexFile.GetPath());
+    TestUserSettings userSettings;
+    CompositeTestSetup setup;
+
+    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithVersion("1.0"sv).WithPC("pc1"), Criteria());
+
+    auto index = SQLiteIndex::CreateNew(SQLITE_MEMORY_DB_CONNECTION_TARGET, SQLite::Version::LatestForMajor(1));
+    index.AddManifest(TestManifestHelper().WithVersion("2.0"sv).WithChannel("Preview").WithPC("pc1"), "preview.yaml");
+    index.AddManifest(TestManifestHelper().WithId("Other.Id").WithDefaultName("Other"), "other.yaml");
+    auto previewSource = std::make_shared<SQLiteIndexSource>(setup.Available->Details, std::move(index));
+    setup.Available->SearchFunction = [&](const SearchRequest& request)
+    {
+        return previewSource->Search(request);
+    };
+
+    auto secondAvailable = std::make_shared<ComponentTestSource>("SecondTestSource");
+    setup.Composite.AddAvailableSource(Source{ secondAvailable });
+    secondAvailable->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(setup.MakeAvailable(secondAvailable).WithVersion("1.5"sv), Criteria());
+        return result;
+    };
+
+    auto pinningIndex = PinningIndex::OpenOrCreateDefault();
+    REQUIRE(pinningIndex);
+
+    auto result = setup.Search();
+    REQUIRE(result.Failures.empty());
+    REQUIRE(result.Matches.size() == 1);
+    auto package = result.Matches[0].Package;
+    REQUIRE(package);
+    REQUIRE(package->GetAvailable().size() == 2);
+    auto previewPackage = GetAvailablePackageFromSource(package, previewSource->GetIdentifier());
+    REQUIRE(previewPackage);
+    REQUIRE_FALSE(previewPackage->GetLatestVersion());
+
+    PinningData pinningData{ PinningData::Disposition::ReadOnly };
+    REQUIRE(pinningData.IsDatabaseConnected());
+    auto installedVersion = GetInstalledVersion(package);
+    REQUIRE(installedVersion);
+    REQUIRE(installedVersion->GetProperty(PackageVersionProperty::Version).get() == "1.0");
+    auto availableVersions = GetAvailableVersionsForInstalledVersion(package, installedVersion);
+    auto evaluator = pinningData.CreatePinStateEvaluator(PinBehavior::ConsiderPins, installedVersion);
+
+    auto latestAvailable = evaluator.GetLatestAvailableVersionForPins(availableVersions);
+
+    REQUIRE(latestAvailable);
+    CHECK(latestAvailable->GetProperty(PackageVersionProperty::Version).get() == "1.5");
+    CHECK(latestAvailable->GetProperty(PackageVersionProperty::Channel).get().empty());
+    CHECK(latestAvailable->GetSource().GetIdentifier() == secondAvailable->Details.Identifier);
+    CHECK(evaluator.IsUpdate(latestAvailable));
+}
+
 TEST_CASE("CompositeSource_Pinning_LatestVersionFollowsInstalledChannel", "[CompositeSource][PinFlow]")
 {
     TempFile indexFile("pinningIndex", ".db");
@@ -2129,6 +2186,49 @@ TEST_CASE("CompositeSource_SxS_TwoVersions_DifferentAvailable", "[CompositeSourc
     SearchResult result = setup.Search();
 
     REQUIRE(result.Matches.size() == 2);
+}
+
+TEST_CASE("CompositeSource_SxS_DifferentPackagesWithNoLatestVersionDoNotFold", "[CompositeSource][SideBySide]")
+{
+    CompositeTestSetup setup;
+    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithId("First.Id").WithPC("pc1"), Criteria());
+    setup.Installed->Everything.Matches.emplace_back(setup.MakeInstalled().WithId("Second.Id").WithPC("pc2"), Criteria());
+
+    auto sharedPackage = setup.MakeAvailable().WithId("Shared.Id").ToPackage();
+    setup.Available->SearchFunction = [&](const SearchRequest&)
+    {
+        SearchResult result;
+        result.Matches.emplace_back(sharedPackage, Criteria());
+        return result;
+    };
+
+    auto index = SQLiteIndex::CreateNew(SQLITE_MEMORY_DB_CONNECTION_TARGET, SQLite::Version::LatestForMajor(1));
+    index.AddManifest(TestManifestHelper().WithId("First.Id").WithDefaultName("First").WithChannel("Preview").WithPC("pc1"), "first.yaml");
+    index.AddManifest(TestManifestHelper().WithId("Second.Id").WithDefaultName("Second").WithChannel("Preview").WithPC("pc2"), "second.yaml");
+    index.AddManifest(TestManifestHelper().WithId("Other.Id").WithDefaultName("Other"), "other.yaml");
+    SourceDetails details;
+    details.Identifier = "PreviewSource";
+    auto previewSource = std::make_shared<SQLiteIndexSource>(details, std::move(index));
+    setup.Composite.AddAvailableSource(Source{ previewSource });
+
+    auto result = setup.Search();
+    REQUIRE(result.Failures.empty());
+    REQUIRE(result.Matches.size() == 2);
+    for (const auto& match : result.Matches)
+    {
+        REQUIRE(match.Package);
+        auto installedVersion = GetInstalledVersion(match.Package);
+        REQUIRE(installedVersion);
+        REQUIRE(GetAvailablePackageFromSource(match.Package, setup.Available->GetIdentifier()) == sharedPackage->Available[0]);
+        auto previewPackage = GetAvailablePackageFromSource(match.Package, previewSource->GetIdentifier());
+        REQUIRE(previewPackage);
+        REQUIRE_FALSE(previewPackage->GetLatestVersion());
+        auto keys = previewPackage->GetVersionKeys();
+        REQUIRE(keys.size() == 1);
+        auto previewVersion = previewPackage->GetVersion(keys[0]);
+        REQUIRE(previewVersion);
+        CHECK(previewVersion->GetProperty(PackageVersionProperty::Id).get() == installedVersion->GetProperty(PackageVersionProperty::Id).get());
+    }
 }
 
 TEST_CASE("CompositeSource_SxS_TwoVersions_SameAvailable", "[CompositeSource][SideBySide]")

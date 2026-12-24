@@ -88,6 +88,11 @@ namespace AppInstaller::Repository
                     for (const auto& p : m_packages)
                     {
                         std::shared_ptr<IPackageVersion> latest = p->GetLatestVersion();
+                        if (!latest)
+                        {
+                            continue;
+                        }
+
                         Utility::Version version { latest->GetProperty(PackageVersionProperty::Version) };
 
                         if (!result || resultVersion < version)
