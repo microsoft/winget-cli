@@ -242,15 +242,17 @@ namespace AppInstaller::Repository::Microsoft
             if (filter == PredefinedInstalledSourceFactory::Filter::None || filter == PredefinedInstalledSourceFactory::Filter::ARP ||
                 filter == PredefinedInstalledSourceFactory::Filter::User || filter == PredefinedInstalledSourceFactory::Filter::Machine)
             {
-                ARPHelper arpHelper;
-                if (filter != PredefinedInstalledSourceFactory::Filter::User)
+                Manifest::ScopeEnum scope = Manifest::ScopeEnum::Unknown;
+                if (filter == PredefinedInstalledSourceFactory::Filter::Machine)
                 {
-                    arpHelper.PopulateIndexFromARP(index, Manifest::ScopeEnum::Machine);
+                    scope = Manifest::ScopeEnum::Machine;
                 }
-                if (filter != PredefinedInstalledSourceFactory::Filter::Machine)
+                else if (filter == PredefinedInstalledSourceFactory::Filter::User)
                 {
-                    arpHelper.PopulateIndexFromARP(index, Manifest::ScopeEnum::User);
+                    scope = Manifest::ScopeEnum::User;
                 }
+
+                ARPHelper{}.PopulateIndexFromARP(index, scope);
             }
 
             if (filter == PredefinedInstalledSourceFactory::Filter::None ||
