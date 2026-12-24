@@ -73,6 +73,7 @@ namespace TestCommon
         std::shared_ptr<AppInstaller::Repository::IPackageVersion> GetLatestVersion() const override;
         std::shared_ptr<AppInstaller::Repository::IPackageVersion> GetVersion(const AppInstaller::Repository::PackageVersionKey& versionKey) const override;
         AppInstaller::Repository::Source GetSource() const override;
+        bool HasValidatedNonOverlappingArpVersionRanges() const override;
         bool IsSame(const IPackage* other) const override;
         const void* CastTo(AppInstaller::Repository::IPackageType type) const override;
 
@@ -80,6 +81,7 @@ namespace TestCommon
         std::weak_ptr<const ISource> Source;
         size_t DefaultIsSameIdentity = 0;
         std::function<bool(const IPackage*, const IPackage*)> IsSameOverride;
+        bool ArpVersionRangesAreValidated = false;
 
     protected:
         TestSource* GetTestSource() const;
