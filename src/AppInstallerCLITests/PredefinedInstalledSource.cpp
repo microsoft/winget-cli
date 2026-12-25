@@ -2,12 +2,15 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
 #include <ISource.h>
 #include <AppInstallerRuntime.h>
 #include <AppInstallerStrings.h>
 #include <Microsoft/PredefinedInstalledSourceFactory.h>
 #include <Microsoft/ARPHelper.h>
 #include <Microsoft/SQLiteIndexSource.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <map>
 
 using namespace std::string_literals;
 using namespace std::string_view_literals;
@@ -457,6 +460,173 @@ TEST_CASE("PredefinedInstalledSource_Search", "[installed][list]")
     auto results = source->Search(request);
 
     REQUIRE_FALSE(results.Matches.empty());
+}
+
+using MSIXNames = std::map<std::string, std::string>;
+
+std::optional<MSIXNames> GetLocalizedMSIXNames(Factory::Filter filter)
+{
+    using namespace winrt::Windows::ApplicationModel;
+    using namespace winrt::Windows::Management::Deployment;
+
+    PackageManager manager;
+    winrt::Windows::Foundation::Collections::IIterable<Package> packages;
+    if (filter == Factory::Filter::MSIX)
+    {
+        try
+        {
+            packages = manager.FindPackagesForUserWithPackageTypes({}, PackageTypes::Main | PackageTypes::Framework);
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            if (error.code() != E_NOT_SET)
+            {
+                throw;
+            }
+            return std::nullopt;
+        }
+    }
+    else if (manager.try_as<IPackageManager9>())
+    {
+        try
+        {
+            packages = manager.FindProvisionedPackages();
+        }
+        catch (const winrt::hresult_access_denied&)
+        {
+            return MSIXNames{};
+        }
+    }
+
+    MSIXNames names;
+    if (!packages)
+    {
+        return names;
+    }
+
+    for (const auto& package : packages)
+    {
+        if (package.SignatureKind() == PackageSignatureKind::System)
+        {
+            continue;
+        }
+
+        winrt::hstring displayName;
+        if (!IsRunningAsSystem())
+        {
+            try
+            {
+                displayName = package.DisplayName();
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                WARN("DisplayName failed: " << ConvertToUTF8(error.message()));
+            }
+        }
+        NormalizedString expectedName = ConvertToUTF8(displayName.empty() ? package.Id().Name() : displayName);
+        names.emplace("MSIX\\" + ConvertToUTF8(package.Id().FullName()), expectedName);
+    }
+    return names;
+}
+
+TEST_CASE("PredefinedInstalledSource_MSIXMatchesLocalizedPackagesInScope", "[installed][list][msix]")
+{
+    const auto filter = GENERATE(Factory::Filter::MSIX, Factory::Filter::Machine);
+    INFO(Factory::FilterToString(filter));
+    auto expectedNames = GetLocalizedMSIXNames(filter);
+    if (!expectedNames)
+    {
+        SKIP("Windows cannot enumerate the full set of user packages");
+    }
+
+    auto source = CreatePredefinedInstalledSource(filter);
+    MSIXNames indexedNames;
+    for (const auto& match : source->Search({}).Matches)
+    {
+        auto id = match.Package->GetProperty(PackageProperty::Id).get();
+        if (id.find("MSIX\\") == 0)
+        {
+            indexedNames.emplace(id, match.Package->GetProperty(PackageProperty::Name).get());
+        }
+    }
+
+    if (indexedNames != *expectedNames)
+    {
+        auto currentNames = GetLocalizedMSIXNames(filter);
+        if (currentNames && currentNames != expectedNames)
+        {
+            SKIP("The installed packages or their names changed during the test");
+        }
+    }
+    REQUIRE(indexedNames == *expectedNames);
+}
+
+struct ScopedThreadImpersonationToken
+{
+    ScopedThreadImpersonationToken()
+    {
+        wil::unique_handle processToken;
+        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, processToken.put()));
+
+        wil::unique_handle threadToken;
+        THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(processToken.get(), TOKEN_IMPERSONATE | TOKEN_QUERY, nullptr, SecurityImpersonation, TokenImpersonation, threadToken.put()));
+
+        THROW_IF_FAILED(wil::impersonate_token_nothrow(threadToken.get(), m_reverter));
+    }
+
+    wil::unique_token_reverter m_reverter;
+};
+
+struct ScopedThreadPreferredUILanguages
+{
+    explicit ScopedThreadPreferredUILanguages(PCWSTR languageList)
+    {
+        ULONG languageCount = 1;
+        THROW_IF_WIN32_BOOL_FALSE(SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME, languageList, &languageCount));
+    }
+
+    ~ScopedThreadPreferredUILanguages()
+    {
+        FAIL_FAST_IF_WIN32_BOOL_FALSE(SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME, nullptr, nullptr));
+    }
+};
+
+TEST_CASE("PredefinedInstalledSource_MSIXDisplayNamesWithoutWorkerThreads", "[installed][list][msix]")
+{
+    if (IsRunningAsSystem())
+    {
+        SKIP("Display names are not read under the SYSTEM account");
+    }
+
+    auto installedPackages = GetLocalizedMSIXNames(Factory::Filter::MSIX);
+    if (!installedPackages)
+    {
+        SKIP("Windows cannot enumerate the full set of user packages");
+    }
+    if (installedPackages->size() < 2)
+    {
+        SKIP("Not enough MSIX packages to start display name worker threads");
+    }
+
+    size_t workerCount = 0;
+    TestHook::SetMSIXDisplayNameWorkerCount_Override workerCountOverride(&workerCount);
+
+    CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+    REQUIRE(workerCount > 0);
+
+    {
+        ScopedThreadPreferredUILanguages threadLanguages{ L"en-GB\0" };
+        workerCount = 0;
+        CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+        REQUIRE(workerCount == 0);
+    }
+
+    {
+        ScopedThreadImpersonationToken threadToken;
+        workerCount = 0;
+        CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+        REQUIRE(workerCount == 0);
+    }
 }
 
 std::string GetDatabaseIdentifier(const std::shared_ptr<Repository::ISource>& source)
