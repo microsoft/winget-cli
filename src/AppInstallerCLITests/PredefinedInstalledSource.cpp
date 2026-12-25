@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
 #include <ISource.h>
 #include <AppInstallerRuntime.h>
 #include <AppInstallerStrings.h>
@@ -507,6 +508,74 @@ TEST_CASE("PredefinedInstalledSource_MSIXMatchesLocalizedPackagesInScope", "[ins
         }
     }
     REQUIRE(indexedNames == *expectedNames);
+}
+
+struct ScopedThreadImpersonationToken
+{
+    ScopedThreadImpersonationToken()
+    {
+        wil::unique_handle processToken;
+        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, processToken.put()));
+
+        wil::unique_handle threadToken;
+        THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(processToken.get(), TOKEN_IMPERSONATE | TOKEN_QUERY, nullptr, SecurityImpersonation, TokenImpersonation, threadToken.put()));
+
+        THROW_IF_FAILED(wil::impersonate_token_nothrow(threadToken.get(), m_reverter));
+    }
+
+    wil::unique_token_reverter m_reverter;
+};
+
+struct ScopedThreadPreferredUILanguages
+{
+    explicit ScopedThreadPreferredUILanguages(PCWSTR languageList)
+    {
+        ULONG languageCount = 1;
+        THROW_IF_WIN32_BOOL_FALSE(SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME, languageList, &languageCount));
+    }
+
+    ~ScopedThreadPreferredUILanguages()
+    {
+        FAIL_FAST_IF_WIN32_BOOL_FALSE(SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME, nullptr, nullptr));
+    }
+};
+
+TEST_CASE("PredefinedInstalledSource_MSIXDisplayNamesWithoutWorkerThreads", "[installed][list][msix]")
+{
+    if (IsRunningAsSystem())
+    {
+        SKIP("Display names are not read under the SYSTEM account");
+    }
+
+    auto installedPackages = GetLocalizedMSIXNames(Factory::Filter::MSIX);
+    if (!installedPackages)
+    {
+        SKIP("Windows cannot enumerate the full set of user packages");
+    }
+    if (installedPackages->size() < 2)
+    {
+        SKIP("Not enough MSIX packages to start display name worker threads");
+    }
+
+    size_t workerCount = 0;
+    TestHook::SetMSIXDisplayNameWorkerCount_Override workerCountOverride(&workerCount);
+
+    CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+    REQUIRE(workerCount > 0);
+
+    {
+        ScopedThreadPreferredUILanguages threadLanguages{ L"en-GB" };
+        workerCount = 0;
+        CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+        REQUIRE(workerCount == 0);
+    }
+
+    {
+        ScopedThreadImpersonationToken threadToken;
+        workerCount = 0;
+        CreatePredefinedInstalledSource(Factory::Filter::MSIX);
+        REQUIRE(workerCount == 0);
+    }
 }
 
 std::string GetDatabaseIdentifier(const std::shared_ptr<Repository::ISource>& source)

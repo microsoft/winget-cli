@@ -81,6 +81,10 @@ namespace AppInstaller::Repository::Microsoft
             return GetThreadPreferredUILanguages(MUI_LANGUAGE_NAME | MUI_THREAD_LANGUAGES, &languageCount, nullptr, &bufferSize) && languageCount == 0;
         }
 
+#ifndef AICLI_DISABLE_TEST_HOOKS
+        size_t* s_MSIXDisplayNameWorkerCount_Override = nullptr;
+#endif
+
         void ReadMSIXDisplayNames(std::vector<MSIXEntry>& entries)
         {
             const size_t missingNames = std::count_if(entries.begin(), entries.end(), [](const auto& entry) { return !entry.Name; });
@@ -146,6 +150,13 @@ namespace AppInstaller::Repository::Microsoft
                     AICLI_LOG(Repo, Warning, << "Failed to start MSIX display name worker: " << error.what());
                 }
             }
+
+#ifndef AICLI_DISABLE_TEST_HOOKS
+            if (s_MSIXDisplayNameWorkerCount_Override)
+            {
+                *s_MSIXDisplayNameWorkerCount_Override = workers.size();
+            }
+#endif
             readNames();
         }
 
@@ -514,6 +525,13 @@ namespace AppInstaller::Repository::Microsoft
             }
         };
     }
+
+#ifndef AICLI_DISABLE_TEST_HOOKS
+    void TestHook_SetMSIXDisplayNameWorkerCount_Override(size_t* value)
+    {
+        s_MSIXDisplayNameWorkerCount_Override = value;
+    }
+#endif
 
     std::string_view PredefinedInstalledSourceFactory::FilterToString(Filter filter)
     {

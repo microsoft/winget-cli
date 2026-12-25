@@ -52,6 +52,8 @@ namespace AppInstaller
 
         using GetFontRegistryRootFunc = std::function<Registry::Key(Manifest::ScopeEnum)>;
         void TestHook_SetGetFontRegistryRootFunc(GetFontRegistryRootFunc value);
+
+        void TestHook_SetMSIXDisplayNameWorkerCount_Override(size_t* value);
     }
 
     namespace Logging
@@ -430,5 +432,18 @@ namespace TestHook
 
     private:
         std::map<AppInstaller::Settings::ExperimentalFeature::Feature, bool> m_overrides;
+    };
+
+    struct SetMSIXDisplayNameWorkerCount_Override
+    {
+        SetMSIXDisplayNameWorkerCount_Override(size_t* value)
+        {
+            AppInstaller::Repository::Microsoft::TestHook_SetMSIXDisplayNameWorkerCount_Override(value);
+        }
+
+        ~SetMSIXDisplayNameWorkerCount_Override()
+        {
+            AppInstaller::Repository::Microsoft::TestHook_SetMSIXDisplayNameWorkerCount_Override(nullptr);
+        }
     };
 }
