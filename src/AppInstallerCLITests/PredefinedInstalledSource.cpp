@@ -564,7 +564,7 @@ TEST_CASE("PredefinedInstalledSource_MSIXDisplayNamesWithoutWorkerThreads", "[in
     REQUIRE(workerCount > 0);
 
     {
-        ScopedThreadPreferredUILanguages threadLanguages{ L"en-GB" };
+        ScopedThreadPreferredUILanguages threadLanguages{ L"en-GB\0" };
         workerCount = 0;
         CreatePredefinedInstalledSource(Factory::Filter::MSIX);
         REQUIRE(workerCount == 0);
