@@ -1788,6 +1788,19 @@ TEST_CASE("ReadManifestAndValidateMsixInstallers_Success", "[ManifestValidation]
     REQUIRE(0 == errors.size());
 }
 
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_Success", "[ManifestValidation]")
+{
+    Manifest manifest = YamlParser::CreateFromPath(TestDataFile("Manifest-Good-MsixInstaller.yaml"));
+
+    REQUIRE(1 == manifest.Installers.size());
+    manifest.Installers[0].BaseInstallerType = InstallerTypeEnum::Zip;
+    manifest.Installers[0].NestedInstallerType = InstallerTypeEnum::Msix;
+    manifest.Installers[0].Url = TestDataFile("TestZip.zip").GetPath().u8string();
+
+    auto errors = ValidateManifestInstallers(manifest);
+    REQUIRE(0 == errors.size());
+}
+
 TEST_CASE("ReadManifestAndValidateMsixInstallers_InconsistentFields", "[ManifestValidation]")
 {
     TestDataFile testFile("Manifest-Bad-InconsistentMsixInstallerFields.yaml");
