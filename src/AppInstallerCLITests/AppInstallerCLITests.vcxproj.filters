@@ -1110,6 +1110,9 @@
     <CopyFileToFolders Include="TestData\Installer-Good.msixbundle">
       <Filter>TestData</Filter>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="TestData\Installer-Good-NestedMsix.zip">
+      <Filter>TestData</Filter>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\Installer-Good-WithStub.msixbundle">
       <Filter>TestData</Filter>
     </CopyFileToFolders>

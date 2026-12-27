@@ -685,7 +685,7 @@ namespace AppInstaller::Manifest
         for (const auto& installer : manifest.Installers)
         {
             // Installer msix or msixbundle
-            if (installer.BaseInstallerType == InstallerTypeEnum::Msix)
+            if (installer.EffectiveInstallerType() == InstallerTypeEnum::Msix)
             {
                 auto installerErrors = msixManifestValidation.Validate(manifest, installer);
                 std::move(installerErrors.begin(), installerErrors.end(), std::inserter(errors, errors.end()));

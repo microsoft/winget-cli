@@ -4,6 +4,8 @@
 #include "AppInstallerLogging.h"
 #include "AppInstallerRuntime.h"
 #include "AppInstallerDownloader.h"
+#include "winget/Archive.h"
+#include "winget/Filesystem.h"
 #include "winget/MsixManifestValidation.h"
 
 namespace AppInstaller::Manifest
@@ -13,7 +15,7 @@ namespace AppInstaller::Manifest
         const ManifestInstaller& installer)
     {
         std::vector<ValidationError> errors;
-        auto msixInfo = GetMsixInfo(installer.Url);
+        auto msixInfo = IsArchiveType(installer.BaseInstallerType) ? GetMsixInfoFromArchive(installer, errors) : GetMsixInfo(installer.Url);
         if (msixInfo)
         {
             ValidateMsixManifestSignatureHash(msixInfo, installer.SignatureSha256, errors);
@@ -27,7 +29,7 @@ namespace AppInstaller::Manifest
                 ValidateMsixManifestMinOSVersion(msixManifest.GetMinimumOSVersionForSupportedPlatforms(), installerMinOSVersion, installer.Url, errors);
             }
         }
-        else
+        else if (errors.empty())
         {
             errors.emplace_back(ManifestError::InstallerFailedToProcess, "InstallerUrl", installer.Url);
         }
@@ -42,7 +44,7 @@ namespace AppInstaller::Manifest
         {
             try
             {
-                std::filesystem::remove(installerPath);
+                std::filesystem::remove_all(installerPath);
             }
             catch (...)
             {
@@ -51,7 +53,7 @@ namespace AppInstaller::Manifest
         }
     }
 
-    std::optional<std::filesystem::path> MsixManifestValidation::DownloadInstaller(std::string installerUrl, int retryCount)
+    std::optional<std::filesystem::path> MsixManifestValidation::DownloadInstaller(std::string installerUrl, int retryCount, std::wstring_view extension)
     {
         while (retryCount-- > 0)
         {
@@ -59,6 +61,7 @@ namespace AppInstaller::Manifest
             {
                 AICLI_LOG(Core, Info, << "Start downloading installer");
                 auto tempFile = Runtime::GetNewTempFilePath();
+                tempFile += extension;
                 ProgressCallback emptyCallback;
                 Utility::Download(installerUrl, tempFile, Utility::DownloadType::Installer, emptyCallback);
                 m_downloadedInstallers.push_back(tempFile);
@@ -110,6 +113,70 @@ namespace AppInstaller::Manifest
         }
 
         return msixInfo;
+    }
+
+    std::shared_ptr<Msix::MsixInfo> MsixManifestValidation::GetMsixInfoFromArchive(
+        const ManifestInstaller& installer,
+        std::vector<ValidationError>& errors)
+    {
+        if (installer.NestedInstallerFiles.size() != 1)
+        {
+            errors.emplace_back(ManifestError::ExceededNestedInstallerFilesLimit, "NestedInstallerFiles");
+            return nullptr;
+        }
+
+        const auto& relativeFilePath = installer.NestedInstallerFiles[0].RelativeFilePath;
+        if (Filesystem::PathEscapesBaseDirectory(relativeFilePath))
+        {
+            errors.emplace_back(ManifestError::RelativeFilePathEscapesDirectory, "RelativeFilePath");
+            return nullptr;
+        }
+
+        auto extractedPath = GetExtractedArchive(installer.Url);
+        if (!extractedPath)
+        {
+            return nullptr;
+        }
+
+        auto msixPath = extractedPath.value() / Utility::ConvertToUTF16(relativeFilePath);
+        auto msixInfo = GetMsixInfoFromUrl(msixPath.u8string());
+        if (!msixInfo)
+        {
+            errors.emplace_back(ManifestError::InstallerFailedToProcess, "RelativeFilePath", relativeFilePath);
+        }
+
+        return msixInfo;
+    }
+
+    std::optional<std::filesystem::path> MsixManifestValidation::GetExtractedArchive(const std::string& archiveUrl)
+    {
+        auto [itr, inserted] = m_extractedArchives.try_emplace(archiveUrl);
+        if (!inserted)
+        {
+            return itr->second;
+        }
+
+        // The shell only opens the file as an archive if it has the .zip extension.
+        auto archivePath = DownloadInstaller(archiveUrl, 3, L".zip");
+        if (!archivePath)
+        {
+            AICLI_LOG(Core, Error, << "Failed to download archive.");
+            return std::nullopt;
+        }
+
+        auto extractedPath = Runtime::GetNewTempFilePath();
+        std::filesystem::create_directories(extractedPath);
+        m_downloadedInstallers.push_back(extractedPath);
+
+        HRESULT hr = Archive::TryExtractArchive(archivePath.value(), extractedPath);
+        if (FAILED(hr))
+        {
+            AICLI_LOG(Core, Error, << "Failed to extract archive with code " << Logging::SetHRFormat << hr);
+            return std::nullopt;
+        }
+
+        itr->second = std::move(extractedPath);
+        return itr->second;
     }
 
     std::shared_ptr<Msix::MsixInfo> MsixManifestValidation::GetMsixInfo(std::string installerUrl)
