@@ -67,6 +67,12 @@ namespace AppInstaller::Archive
         RETURN_IF_FAILED(pFileOperation->SetOperationFlags(FOF_NO_UI));
         RETURN_IF_FAILED(pFileOperation->CopyItem(pShellItemFrom.get(), pShellItemTo.get(), NULL, NULL));
         RETURN_IF_FAILED(pFileOperation->PerformOperations());
+
+        // PerformOperations succeeds even if the file could not be extracted.
+        BOOL aborted = FALSE;
+        RETURN_IF_FAILED(pFileOperation->GetAnyOperationsAborted(&aborted));
+        RETURN_HR_IF(E_ABORT, aborted);
+
         return S_OK;
     }
 

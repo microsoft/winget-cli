@@ -123,6 +123,18 @@ TEST_CASE("Extract_FileFromZipArchive", "[archive]")
         REQUIRE(FAILED(TryExtractFileFromArchive(testZip.GetPath(), relativePath, tempDirectory.GetPath())));
         REQUIRE(std::filesystem::is_empty(tempDirectory.GetPath()));
     }
+    SECTION("Fails if the file is corrupt")
+    {
+        constexpr std::streamoff offsetInFirstFileData = 100;
+        TestCommon::TempFile corruptZip("CorruptZip", ".zip");
+        std::filesystem::copy_file(testZip.GetPath(), corruptZip.GetPath());
+        std::fstream stream{ corruptZip.GetPath(), std::ios::in | std::ios::out | std::ios::binary };
+        stream.seekp(offsetInFirstFileData);
+        stream << std::string(16, '\xFF');
+        stream.close();
+
+        REQUIRE(FAILED(TryExtractFileFromArchive(corruptZip.GetPath(), "nested/Installer-Good.msix", tempDirectory.GetPath())));
+    }
 }
 
 TEST_CASE("Scan_ZipArchive", "[archive]")
