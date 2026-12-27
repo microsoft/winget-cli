@@ -107,12 +107,6 @@ namespace
         TestHook::SetDownloadResult_Function_Override m_override;
     };
 
-    size_t CountTempEntries()
-    {
-        std::filesystem::directory_iterator entries{ AppInstaller::Runtime::GetPathTo(AppInstaller::Runtime::PathName::Temp) };
-        return std::distance(begin(entries), end(entries));
-    }
-
     bool ContainsError(const std::vector<ValidationError>& errors, AppInstaller::StringResource::StringId message)
     {
         return std::any_of(errors.begin(), errors.end(), [&](const ValidationError& error)
@@ -1836,12 +1830,18 @@ TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_Success", "[Man
     manifest.Installers.emplace_back(std::move(unsignedInstaller));
 
     ArchiveDownloadOverride download;
-    auto tempEntries = CountTempEntries();
+    TempDirectory tempDirectory("NestedMsixValidation");
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::Temp, tempDirectory.GetPath());
+    auto restorePaths = wil::scope_exit([]()
+        {
+            AppInstaller::Runtime::TestHook_ClearPathOverrides();
+            SetTestPathOverrides();
+        });
 
     auto errors = ValidateManifestInstallers(manifest);
     REQUIRE(0 == errors.size());
     REQUIRE(1 == download.Count);
-    REQUIRE(tempEntries == CountTempEntries());
+    REQUIRE(std::filesystem::is_empty(tempDirectory.GetPath()));
 }
 
 TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_InconsistentFields", "[ManifestValidation]")
@@ -1863,7 +1863,7 @@ TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_NestedFileFaile
     Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-MsixInstaller.yaml");
     ArchiveDownloadOverride download;
 
-    std::string relativeFilePath = GENERATE("nested/Missing.msix", "nested/Invalid.msix");
+    std::string relativeFilePath = GENERATE("nested/Missing.msix", "nested/Invalid.msix", "nested");
     manifest.Installers[0].NestedInstallerFiles[0].RelativeFilePath = relativeFilePath;
 
     auto errors = ValidateManifestInstallers(manifest);
@@ -1873,11 +1873,19 @@ TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_NestedFileFaile
 TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_ArchiveFailedToProcess", "[ManifestValidation]")
 {
     Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-MsixInstaller.yaml");
-    std::string archive = GENERATE("DoesNotExist.zip", "Manifest-Good-MsixInstaller.yaml");
-    ArchiveDownloadOverride download{ archive };
 
-    auto errors = ValidateManifestInstallers(manifest);
-    RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "InstallerUrl", manifest.Installers[0].Url);
+    SECTION("Download failure")
+    {
+        ArchiveDownloadOverride download{ "DoesNotExist.zip" };
+        auto errors = ValidateManifestInstallers(manifest);
+        RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "InstallerUrl", manifest.Installers[0].Url);
+    }
+    SECTION("Not an archive")
+    {
+        ArchiveDownloadOverride download{ "Manifest-Good-MsixInstaller.yaml" };
+        auto errors = ValidateManifestInstallers(manifest);
+        RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "RelativeFilePath", "nested/Installer-Good.msix");
+    }
 }
 
 TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_InvalidNestedInstallerFiles", "[ManifestValidation]")

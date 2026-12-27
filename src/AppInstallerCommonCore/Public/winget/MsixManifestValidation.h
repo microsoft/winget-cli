@@ -20,7 +20,7 @@ namespace AppInstaller::Manifest
             const ManifestInstaller& installer);
     private:
         std::map<std::string, std::shared_ptr<Msix::MsixInfo>> m_msixInfoCache;
-        std::map<std::string, std::optional<std::filesystem::path>> m_extractedArchives;
+        std::map<std::string, std::optional<std::filesystem::path>> m_downloadedArchives;
         std::vector<std::filesystem::path> m_downloadedInstallers;
         ValidationError::Level m_validationErrorLevel;
 
@@ -37,13 +37,10 @@ namespace AppInstaller::Manifest
         std::shared_ptr<Msix::MsixInfo> GetMsixInfoFromLocalPath(std::string installerUrl);
 
         // Problems with the nested installer are added to errors.
-        // If the archive itself could not be processed, only a null pointer is returned.
+        // If the archive itself could not be downloaded, only a null pointer is returned.
         std::shared_ptr<Msix::MsixInfo> GetMsixInfoFromArchive(
             const ManifestInstaller& installer,
             std::vector<ValidationError>& errors);
-
-        // Failures are also cached, so an archive shared by multiple installers is only attempted once.
-        std::optional<std::filesystem::path> GetExtractedArchive(const std::string& archiveUrl);
 
         // Download the installer.
         // If the download was successful, return the destination path.

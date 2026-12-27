@@ -104,6 +104,27 @@ TEST_CASE("Extract_ZipArchive", "[archive]")
     REQUIRE(std::filesystem::exists(expectedPath));
 }
 
+TEST_CASE("Extract_FileFromZipArchive", "[archive]")
+{
+    TestCommon::TempDirectory tempDirectory("TempDirectory");
+    TestDataFile testZip("Installer-Good-NestedMsix.zip");
+
+    SECTION("Only extracts the requested file")
+    {
+        REQUIRE(SUCCEEDED(TryExtractFileFromArchive(testZip.GetPath(), "nested/Installer-Good.msix", tempDirectory.GetPath())));
+
+        std::filesystem::directory_iterator extracted{ tempDirectory.GetPath() };
+        REQUIRE(extracted->path().filename() == "Installer-Good.msix");
+        REQUIRE(++extracted == std::filesystem::directory_iterator{});
+    }
+    SECTION("Fails if the file is missing or is a directory")
+    {
+        std::string relativePath = GENERATE("nested/Missing.msix", "nested", "");
+        REQUIRE(FAILED(TryExtractFileFromArchive(testZip.GetPath(), relativePath, tempDirectory.GetPath())));
+        REQUIRE(std::filesystem::is_empty(tempDirectory.GetPath()));
+    }
+}
+
 TEST_CASE("Scan_ZipArchive", "[archive]")
 {
     TestDataFile testZip(s_ZipFile);

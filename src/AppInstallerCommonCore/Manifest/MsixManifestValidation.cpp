@@ -132,51 +132,41 @@ namespace AppInstaller::Manifest
             return nullptr;
         }
 
-        auto extractedPath = GetExtractedArchive(installer.Url);
-        if (!extractedPath)
+        auto [archive, inserted] = m_downloadedArchives.try_emplace(installer.Url);
+        if (inserted)
         {
+            // The shell only opens the file as an archive if it has the .zip extension.
+            archive->second = DownloadInstaller(installer.Url, 3, L".zip");
+        }
+
+        if (!archive->second)
+        {
+            AICLI_LOG(Core, Error, << "Failed to download archive.");
             return nullptr;
         }
 
-        auto msixPath = extractedPath.value() / Utility::ConvertToUTF16(relativeFilePath);
-        auto msixInfo = GetMsixInfoFromUrl(msixPath.u8string());
+        std::filesystem::path nestedPath{ Utility::ConvertToUTF16(relativeFilePath) };
+        auto extractedPath = Runtime::GetNewTempFilePath();
+        std::filesystem::create_directories(extractedPath);
+        m_downloadedInstallers.push_back(extractedPath);
+
+        std::shared_ptr<Msix::MsixInfo> msixInfo;
+        HRESULT hr = Archive::TryExtractFileFromArchive(archive->second.value(), nestedPath, extractedPath);
+        if (SUCCEEDED(hr))
+        {
+            msixInfo = GetMsixInfoFromUrl((extractedPath / nestedPath.filename()).u8string());
+        }
+        else
+        {
+            AICLI_LOG(Core, Error, << "Failed to extract nested installer with code " << Logging::SetHRFormat << hr);
+        }
+
         if (!msixInfo)
         {
             errors.emplace_back(ManifestError::InstallerFailedToProcess, "RelativeFilePath", relativeFilePath);
         }
 
         return msixInfo;
-    }
-
-    std::optional<std::filesystem::path> MsixManifestValidation::GetExtractedArchive(const std::string& archiveUrl)
-    {
-        auto [itr, inserted] = m_extractedArchives.try_emplace(archiveUrl);
-        if (!inserted)
-        {
-            return itr->second;
-        }
-
-        // The shell only opens the file as an archive if it has the .zip extension.
-        auto archivePath = DownloadInstaller(archiveUrl, 3, L".zip");
-        if (!archivePath)
-        {
-            AICLI_LOG(Core, Error, << "Failed to download archive.");
-            return std::nullopt;
-        }
-
-        auto extractedPath = Runtime::GetNewTempFilePath();
-        std::filesystem::create_directories(extractedPath);
-        m_downloadedInstallers.push_back(extractedPath);
-
-        HRESULT hr = Archive::TryExtractArchive(archivePath.value(), extractedPath);
-        if (FAILED(hr))
-        {
-            AICLI_LOG(Core, Error, << "Failed to extract archive with code " << Logging::SetHRFormat << hr);
-            return std::nullopt;
-        }
-
-        itr->second = std::move(extractedPath);
-        return itr->second;
     }
 
     std::shared_ptr<Msix::MsixInfo> MsixManifestValidation::GetMsixInfo(std::string installerUrl)
