@@ -49,6 +49,33 @@ namespace AppInstaller::Archive
         return S_OK;
     }
 
+    HRESULT TryExtractFileFromArchive(const std::filesystem::path& archivePath, const std::filesystem::path& relativePath, const std::filesystem::path& destPath)
+    {
+        wil::com_ptr<IShellItem> pShellItemFrom;
+        auto sourcePath = (archivePath / relativePath).lexically_normal();
+        RETURN_IF_FAILED(SHCreateItemFromParsingName(sourcePath.c_str(), NULL, IID_PPV_ARGS(&pShellItemFrom)));
+
+        SFGAOF attributes = 0;
+        RETURN_IF_FAILED(pShellItemFrom->GetAttributes(SFGAO_FOLDER, &attributes));
+        RETURN_HR_IF(E_INVALIDARG, WI_IsFlagSet(attributes, SFGAO_FOLDER));
+
+        wil::com_ptr<IShellItem> pShellItemTo;
+        RETURN_IF_FAILED(SHCreateItemFromParsingName(destPath.c_str(), NULL, IID_PPV_ARGS(&pShellItemTo)));
+
+        wil::com_ptr<IFileOperation> pFileOperation;
+        RETURN_IF_FAILED(CoCreateInstance(CLSID_FileOperation, NULL, CLSCTX_ALL, IID_PPV_ARGS(&pFileOperation)));
+        RETURN_IF_FAILED(pFileOperation->SetOperationFlags(FOF_NO_UI));
+        RETURN_IF_FAILED(pFileOperation->CopyItem(pShellItemFrom.get(), pShellItemTo.get(), NULL, NULL));
+        RETURN_IF_FAILED(pFileOperation->PerformOperations());
+
+        // PerformOperations succeeds even if the file could not be extracted.
+        BOOL aborted = FALSE;
+        RETURN_IF_FAILED(pFileOperation->GetAnyOperationsAborted(&aborted));
+        RETURN_HR_IF(E_ABORT, aborted);
+
+        return S_OK;
+    }
+
 #ifndef AICLI_DISABLE_TEST_HOOKS
     static bool* s_ScanArchiveResult_TestHook_Override = nullptr;
     static bool* s_ScanArchiveCalled_TestHook_Signal = nullptr;

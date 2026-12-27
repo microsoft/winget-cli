@@ -104,6 +104,39 @@ TEST_CASE("Extract_ZipArchive", "[archive]")
     REQUIRE(std::filesystem::exists(expectedPath));
 }
 
+TEST_CASE("Extract_FileFromZipArchive", "[archive]")
+{
+    TestCommon::TempDirectory tempDirectory("TempDirectory");
+    TestDataFile testZip("Installer-Good-NestedMsix.zip");
+
+    SECTION("Only extracts the requested file")
+    {
+        REQUIRE(SUCCEEDED(TryExtractFileFromArchive(testZip.GetPath(), "nested/Installer-Good.msix", tempDirectory.GetPath())));
+
+        std::filesystem::directory_iterator extracted{ tempDirectory.GetPath() };
+        REQUIRE(extracted->path().filename() == "Installer-Good.msix");
+        REQUIRE(++extracted == std::filesystem::directory_iterator{});
+    }
+    SECTION("Fails if the file is missing or is a directory")
+    {
+        std::string relativePath = GENERATE("nested/Missing.msix", "nested", "");
+        REQUIRE(FAILED(TryExtractFileFromArchive(testZip.GetPath(), relativePath, tempDirectory.GetPath())));
+        REQUIRE(std::filesystem::is_empty(tempDirectory.GetPath()));
+    }
+    SECTION("Fails if the file is corrupt")
+    {
+        constexpr std::streamoff offsetInFirstFileData = 100;
+        TestCommon::TempFile corruptZip("CorruptZip", ".zip");
+        std::filesystem::copy_file(testZip.GetPath(), corruptZip.GetPath());
+        std::fstream stream{ corruptZip.GetPath(), std::ios::in | std::ios::out | std::ios::binary };
+        stream.seekp(offsetInFirstFileData);
+        stream << std::string(16, '\xFF');
+        stream.close();
+
+        REQUIRE(FAILED(TryExtractFileFromArchive(corruptZip.GetPath(), "nested/Installer-Good.msix", tempDirectory.GetPath())));
+    }
+}
+
 TEST_CASE("Scan_ZipArchive", "[archive]")
 {
     TestDataFile testZip(s_ZipFile);

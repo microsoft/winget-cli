@@ -1008,6 +1008,9 @@
     <CopyFileToFolders Include="TestData\Installer-Good.msixbundle">
       <DeploymentContent>true</DeploymentContent>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="TestData\Installer-Good-NestedMsix.zip">
+      <DeploymentContent>true</DeploymentContent>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="TestData\Installer-Good-WithStub.msixbundle">
       <DeploymentContent>true</DeploymentContent>
     </CopyFileToFolders>

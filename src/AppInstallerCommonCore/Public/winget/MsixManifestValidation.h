@@ -20,6 +20,7 @@ namespace AppInstaller::Manifest
             const ManifestInstaller& installer);
     private:
         std::map<std::string, std::shared_ptr<Msix::MsixInfo>> m_msixInfoCache;
+        std::map<std::string, std::optional<std::filesystem::path>> m_downloadedArchives;
         std::vector<std::filesystem::path> m_downloadedInstallers;
         ValidationError::Level m_validationErrorLevel;
 
@@ -35,9 +36,15 @@ namespace AppInstaller::Manifest
         // Return null pointer if operation failed.
         std::shared_ptr<Msix::MsixInfo> GetMsixInfoFromLocalPath(std::string installerUrl);
 
+        // Problems with the nested installer are added to errors.
+        // If the archive itself could not be downloaded, only a null pointer is returned.
+        std::shared_ptr<Msix::MsixInfo> GetMsixInfoFromArchive(
+            const ManifestInstaller& installer,
+            std::vector<ValidationError>& errors);
+
         // Download the installer.
         // If the download was successful, return the destination path.
-        std::optional<std::filesystem::path> DownloadInstaller(std::string installerUrl, int retryCount);
+        std::optional<std::filesystem::path> DownloadInstaller(std::string installerUrl, int retryCount, std::wstring_view extension = {});
 
         // Get manifest installer minimum OS version or nullopt if failed to
         // parse input.

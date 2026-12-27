@@ -2,9 +2,11 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "TestCommon.h"
+#include "TestHooks.h"
 #include "TestSettings.h"
 #include <AppInstallerErrors.h>
 #include <AppInstallerLanguageUtilities.h>
+#include <AppInstallerRuntime.h>
 #include <winget/Hash.h>
 #include <winget/ManifestYamlParser.h>
 #include <winget/ManifestYamlWriter.h>
@@ -74,6 +76,36 @@ namespace
         REQUIRE(errors.size() == 1);
         ValidateError(errors[0], ValidationError::Level::Error, message, field, value);
     }
+
+    Manifest CreateManifestWithNestedMsix(const std::filesystem::path& msixManifest)
+    {
+        Manifest manifest = YamlParser::CreateFromPath(TestDataFile(msixManifest));
+
+        REQUIRE(1 == manifest.Installers.size());
+        auto& installer = manifest.Installers[0];
+        installer.BaseInstallerType = InstallerTypeEnum::Zip;
+        installer.NestedInstallerType = InstallerTypeEnum::Msix;
+        installer.NestedInstallerFiles = { { "nested/" + installer.Url, {} } };
+        installer.Url = "https://localhost/Installer-Good-NestedMsix.zip";
+
+        return manifest;
+    }
+
+    struct ArchiveDownloadOverride
+    {
+        ArchiveDownloadOverride(const std::filesystem::path& archive = "Installer-Good-NestedMsix.zip") :
+            m_override([this, archive](const std::string&, const std::filesystem::path& dest, DownloadType, AppInstaller::IProgressCallback&, std::optional<DownloadInfo>)
+                {
+                    ++Count;
+                    std::filesystem::copy_file(TestDataFile(archive), dest);
+                    return DownloadResult{};
+                }) {}
+
+        size_t Count = 0;
+
+    private:
+        TestHook::SetDownloadResult_Function_Override m_override;
+    };
 
     bool ContainsError(const std::vector<ValidationError>& errors, AppInstaller::StringResource::StringId message)
     {
@@ -1786,6 +1818,99 @@ TEST_CASE("ReadManifestAndValidateMsixInstallers_Success", "[ManifestValidation]
 
     auto errors = ValidateManifestInstallers(manifest);
     REQUIRE(0 == errors.size());
+}
+
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_Success", "[ManifestValidation]")
+{
+    Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-SignedMsixInstaller.yaml");
+
+    auto unsignedInstaller = manifest.Installers[0];
+    unsignedInstaller.NestedInstallerFiles[0].RelativeFilePath = "nested/Installer-Good.msix";
+    unsignedInstaller.SignatureSha256.clear();
+    manifest.Installers.emplace_back(std::move(unsignedInstaller));
+
+    ArchiveDownloadOverride download;
+    TempDirectory tempDirectory("NestedMsixValidation");
+    AppInstaller::Runtime::TestHook_SetPathOverride(AppInstaller::Runtime::PathName::Temp, tempDirectory.GetPath());
+    auto restorePaths = wil::scope_exit([]()
+        {
+            AppInstaller::Runtime::TestHook_ClearPathOverrides();
+            SetTestPathOverrides();
+        });
+
+    auto errors = ValidateManifestInstallers(manifest);
+    REQUIRE(0 == errors.size());
+    REQUIRE(1 == download.Count);
+    REQUIRE(std::filesystem::is_empty(tempDirectory.GetPath()));
+}
+
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_InconsistentFields", "[ManifestValidation]")
+{
+    Manifest manifest = CreateManifestWithNestedMsix("Manifest-Bad-InconsistentSignedMsixInstallerFields.yaml");
+    ArchiveDownloadOverride download;
+
+    auto errors = ValidateManifestInstallers(manifest);
+    REQUIRE(4 == errors.size());
+
+    ValidateError(errors[0], ValidationError::Level::Error, ManifestError::InstallerMsixInconsistencies, "SignatureSha256", "50562001202c8dad456474d3f20903138d0a15c44ee497c3d4f82e85edbf2f97");
+    ValidateError(errors[1], ValidationError::Level::Error, ManifestError::InstallerMsixInconsistencies, "PackageFamilyName", "FakeInstallerForTesting_125rzkzqaqjwj");
+    ValidateError(errors[2], ValidationError::Level::Error, ManifestError::InstallerMsixInconsistencies, "PackageVersion", "43690.48059.52428.56797");
+    ValidateError(errors[3], ValidationError::Level::Error, ManifestError::InstallerMsixInconsistencies, "MinimumOSVersion", "10.0.0.0");
+}
+
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_NestedFileFailedToProcess", "[ManifestValidation]")
+{
+    Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-MsixInstaller.yaml");
+    ArchiveDownloadOverride download;
+
+    std::string relativeFilePath = GENERATE("nested/Missing.msix", "nested/Invalid.msix", "nested");
+    manifest.Installers[0].NestedInstallerFiles[0].RelativeFilePath = relativeFilePath;
+
+    auto errors = ValidateManifestInstallers(manifest);
+    RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "RelativeFilePath", relativeFilePath);
+}
+
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_ArchiveFailedToProcess", "[ManifestValidation]")
+{
+    Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-MsixInstaller.yaml");
+
+    SECTION("Download failure")
+    {
+        ArchiveDownloadOverride download{ "DoesNotExist.zip" };
+        auto errors = ValidateManifestInstallers(manifest);
+        RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "InstallerUrl", manifest.Installers[0].Url);
+    }
+    SECTION("Not an archive")
+    {
+        ArchiveDownloadOverride download{ "Manifest-Good-MsixInstaller.yaml" };
+        auto errors = ValidateManifestInstallers(manifest);
+        RequireSingleError(errors, ManifestError::InstallerFailedToProcess, "RelativeFilePath", "nested/Installer-Good.msix");
+    }
+}
+
+TEST_CASE("ReadManifestAndValidateMsixInstallers_NestedInArchive_InvalidNestedInstallerFiles", "[ManifestValidation]")
+{
+    Manifest manifest = CreateManifestWithNestedMsix("Manifest-Good-MsixInstaller.yaml");
+    auto& nestedInstallerFiles = manifest.Installers[0].NestedInstallerFiles;
+    ArchiveDownloadOverride download;
+
+    SECTION("Path escapes archive")
+    {
+        nestedInstallerFiles[0].RelativeFilePath = "../Installer-Good.msix";
+        RequireSingleError(ValidateManifestInstallers(manifest), ManifestError::RelativeFilePathEscapesDirectory, "RelativeFilePath");
+    }
+    SECTION("No files")
+    {
+        nestedInstallerFiles.clear();
+        RequireSingleError(ValidateManifestInstallers(manifest), ManifestError::ExceededNestedInstallerFilesLimit, "NestedInstallerFiles");
+    }
+    SECTION("Multiple files")
+    {
+        nestedInstallerFiles.push_back(nestedInstallerFiles[0]);
+        RequireSingleError(ValidateManifestInstallers(manifest), ManifestError::ExceededNestedInstallerFilesLimit, "NestedInstallerFiles");
+    }
+
+    REQUIRE(0 == download.Count);
 }
 
 TEST_CASE("ReadManifestAndValidateMsixInstallers_InconsistentFields", "[ManifestValidation]")
