@@ -192,6 +192,9 @@ namespace AppInstaller::CLI
         case Execution::Args::Type::ListDetails:
             return { type, "details"_liv };
 
+        case Execution::Args::Type::JsonOutput:
+            return { type, "json"_liv };
+
         // Package table sorting
         case Execution::Args::Type::Sort:
             return { type, "sort"_liv };
@@ -525,6 +528,8 @@ namespace AppInstaller::CLI
             return Argument{ type, Resource::String::FontDetailsArgumentDescription, ArgumentType::Flag, false };
         case Args::Type::Correlation:
             return Argument{ type, Resource::String::CorrelationArgumentDescription, ArgumentType::Standard, Argument::Visibility::Hidden };
+        case Args::Type::JsonOutput:
+            return Argument{ type, Resource::String::JsonOutputArgumentDescription, ArgumentType::Flag };
         case Args::Type::ListDetails:
             return Argument{ type, Resource::String::ListDetailsArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
         default:

@@ -8,7 +8,6 @@
 #include "Workflows/MultiQueryFlow.h"
 #include "Workflows/UpdateFlow.h"
 #include "Workflows/WorkflowBase.h"
-#include "Workflows/DependenciesFlow.h"
 #include "Resources.h"
 #include <winget/LocIndependent.h>
 
@@ -40,6 +39,7 @@ namespace AppInstaller::CLI
     std::vector<Argument> UpgradeCommand::GetArguments() const
     {
         return {
+            Argument::ForType(Args::Type::JsonOutput),
             Argument::ForType(Args::Type::MultiQuery),      // -q
             Argument::ForType(Args::Type::Manifest),        // -m
             Argument::ForType(Args::Type::Id),
@@ -130,6 +130,8 @@ namespace AppInstaller::CLI
             context <<
                 Workflow::CompleteWithEmptySet;
             break;
+        default:
+            break;
         }
     }
 
@@ -144,6 +146,11 @@ namespace AppInstaller::CLI
 
         if (!ShouldListUpgrade(execArgs, argCategories))
         {
+            if (execArgs.Contains(Args::Type::JsonOutput))
+            {
+                throw CommandException(Resource::String::JsonUpgradeListingOnly);
+            }
+
             Argument::ValidateArgumentDependency(execArgs, Args::Type::IgnoreUnknown, Args::Type::All);
         }
 

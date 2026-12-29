@@ -40,6 +40,7 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **--override**                    | A string that will be passed directly to the installer.                                                                     |
 | **-l, --location**                | Location to upgrade to (if supported).                                                                                     |
 | **--force**                       | When a hash mismatch is discovered will ignore the error and attempt to install the package.                                |
+| **--json** | List available upgrades in JSON format. |
 | **--all**                         | Updates all available packages to the latest application.                                                                  |
 | **--include-unknown**            | Attempt to upgrade a package even if the package's current version is unknown.                                              |
 | **--ignore-unknown**             | Suppress notices about skipped packages with unknown versions. Available when listing upgrades or using `--all`; cannot be combined with `--include-unknown`. |

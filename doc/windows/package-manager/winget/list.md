@@ -47,6 +47,7 @@ The options allow you to customize the list experience to meet your needs.
 | **--scope** | Select installed package scope filter (user or machine). |
 | **--header** | Optional Windows-Package-Manager REST source HTTP header. |
 | **--accept-source-agreements** | Accept all source agreements during source operations. |
+| **--json** | List installed packages in JSON format. |
 | **--upgrade-available** | Lists only packages which have an upgrade available. |
 | **-u,--unknown,--include-unknown** | List packages even if their current version cannot be determined. Can only be used with the --upgrade-available argument. |
 | **--ignore-unknown** | Suppress the summary about skipped packages with unknown versions. Requires `--upgrade-available` and cannot be combined with `--include-unknown`. |

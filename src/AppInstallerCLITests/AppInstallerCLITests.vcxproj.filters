@@ -308,6 +308,9 @@
     <ClCompile Include="InstallFlow.cpp">
       <Filter>Source Files\CLI</Filter>
     </ClCompile>
+    <ClCompile Include="JsonOutput.cpp">
+        <Filter>Source Files\CLI</Filter>
+      </ClCompile>
     <ClCompile Include="ShowFlow.cpp">
       <Filter>Source Files\CLI</Filter>
     </ClCompile>

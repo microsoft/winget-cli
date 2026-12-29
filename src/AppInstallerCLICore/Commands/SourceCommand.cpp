@@ -132,6 +132,7 @@ namespace AppInstaller::CLI
     std::vector<Argument> SourceListCommand::GetArguments() const
     {
         return {
+            Argument::ForType(Args::Type::JsonOutput),
             Argument::ForType(Args::Type::SourceName),
         };
     }

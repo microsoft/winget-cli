@@ -8,11 +8,11 @@
 #include <AppInstallerProgress.h>
 #include <winget/LocIndependent.h>
 
+#include <json/forwards.h>
 #include <wil/resource.h>
 
 #include <atomic>
 #include <cstdint>
-#include <iomanip>
 #include <istream>
 #include <memory>
 #include <optional>
@@ -66,9 +66,6 @@ namespace AppInstaller::CLI::Execution
         Reporter(const Reporter&) = delete;
         Reporter& operator=(const Reporter&) = delete;
 
-        Reporter(Reporter&&) = default;
-        Reporter& operator=(Reporter&&) = default;
-
         // Request that a clone be constructed from the given reporter.
         struct clone_t {};
         Reporter(const Reporter& other, clone_t);
@@ -93,7 +90,9 @@ namespace AppInstaller::CLI::Execution
         // Get a stream for outputting completion words.
         OutputStream Completion() { return OutputStream(*m_out, m_channel == Channel::Completion, false); }
 
-        // Get a stream for outputting completion words.
+        // Keep command diagnostics separate from the JSON result.
+        void SetJsonOutput(std::ostream& diagnostics);
+        void WriteJson(const ::Json::Value& value, bool prettyPrint = true);
         OutputStream Json() { return OutputStream(*m_out, m_channel == Channel::Json, false); }
 
         // Gets a stream for output of the given level.
@@ -139,7 +138,7 @@ namespace AppInstaller::CLI::Execution
         void PromptForEnter(Level level = Level::Info);
 
         // Prompts the user for a path.
-        std::filesystem::path PromptForPath(Resource::LocString message, Level level = Level::Info, std::filesystem::path resultIfDisabled = std::filesystem::path::path());
+        std::filesystem::path PromptForPath(Resource::LocString message, Level level = Level::Info, std::filesystem::path resultIfDisabled = {});
 
         // IProgressSink
         void BeginProgress() override;
@@ -195,10 +194,7 @@ namespace AppInstaller::CLI::Execution
             m_progressSink = sink;
         }
 
-        bool IsLevelEnabled(Level reporterLevel)
-        {
-            return WI_AreAllFlagsSet(m_enabledLevels, reporterLevel);
-        }
+        bool IsLevelEnabled(Level reporterLevel) const;
 
         void SetLevelMask(Level reporterLevel, bool setEnabled = true);
 
@@ -220,6 +216,7 @@ namespace AppInstaller::CLI::Execution
 
         Channel m_channel = Channel::Output;
         std::shared_ptr<BaseStream> m_out;
+        std::shared_ptr<BaseStream> m_diagnostics;
         std::istream& m_in;
         std::optional<AppInstaller::Settings::VisualStyle> m_style;
         std::unique_ptr<IIndefiniteSpinner> m_spinner;

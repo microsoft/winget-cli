@@ -68,6 +68,9 @@
     <ClInclude Include="Workflows\ShowFlow.h">
       <Filter>Workflows</Filter>
     </ClInclude>
+    <ClInclude Include="JsonOutput.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ExecutionReporter.h">
       <Filter>Header Files</Filter>
     </ClInclude>

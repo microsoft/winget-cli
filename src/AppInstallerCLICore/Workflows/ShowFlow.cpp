@@ -5,6 +5,8 @@
 #include "ShowFlow.h"
 #include <winget/ManifestComparator.h>
 #include "TableOutput.h"
+#include "JsonOutput.h"
+#include <json/json.h>
 
 using namespace AppInstaller::Repository;
 using namespace AppInstaller::CLI;
@@ -23,6 +25,111 @@ namespace AppInstaller::CLI::Workflow
         void ShowMultiLineField(Execution::OutputStream& outputStream, StringResource::StringId label, const Manifest::Manifest::string_t& value)
         {
             Workflow::ShowMultiLineField(outputStream, label, LocIndView{ value });
+        }
+
+        Json::Value GetInstallerJson(const Manifest::ManifestInstaller& installer)
+        {
+            Json::Value result{ Json::objectValue };
+            result["Type"] = std::string{ Manifest::InstallerTypeToString(installer.EffectiveInstallerType()) };
+            result["Architecture"] = std::string{ Utility::ToString(installer.Arch) };
+            AddOptionalJsonString(result, "Locale", installer.Locale);
+            AddOptionalJsonString(result, "Url", installer.Url);
+            AddOptionalJsonString(result, "ProductId", installer.ProductId);
+            AddOptionalJsonString(result, "ReleaseDate", installer.ReleaseDate);
+            result["OfflineDistributionSupported"] = !installer.DownloadCommandProhibited;
+            if (!installer.Sha256.empty())
+            {
+                result["Sha256"] = Utility::SHA256::ConvertToString(installer.Sha256);
+            }
+
+            Json::Value dependencies{ Json::arrayValue };
+            installer.Dependencies.ApplyToAll([&](const Manifest::Dependency& dependency)
+            {
+                Json::Value item{ Json::objectValue };
+                item["Id"] = dependency.Id();
+                switch (dependency.Type)
+                {
+                case Manifest::DependencyType::WindowsFeature:
+                    item["Type"] = "WindowsFeature";
+                    break;
+                case Manifest::DependencyType::WindowsLibrary:
+                    item["Type"] = "WindowsLibrary";
+                    break;
+                case Manifest::DependencyType::Package:
+                    item["Type"] = "Package";
+                    break;
+                case Manifest::DependencyType::External:
+                    item["Type"] = "External";
+                    break;
+                }
+                if (dependency.MinVersion)
+                {
+                    item["MinVersion"] = dependency.MinVersion->ToString();
+                }
+                dependencies.append(std::move(item));
+            });
+            result["Dependencies"] = std::move(dependencies);
+            return result;
+        }
+
+        Json::Value GetManifestJson(Execution::Context& context)
+        {
+            const auto& manifest = context.Get<Execution::Data::Manifest>();
+            const auto& locale = manifest.CurrentLocalization;
+            const auto& installer = context.Get<Execution::Data::Installer>();
+            Json::Value result{ Json::objectValue };
+            result["Id"] = manifest.Id;
+            result["Name"] = locale.Get<Manifest::Localization::PackageName>();
+            result["Version"] = manifest.Version;
+            AddOptionalJsonString(result, "Channel", manifest.Channel);
+            AddOptionalJsonString(result, "Moniker", manifest.Moniker);
+            if (context.Contains(Execution::Data::PackageVersion))
+            {
+                const auto& version = context.Get<Execution::Data::PackageVersion>();
+                AddOptionalJsonString(result, "Source", version->GetProperty(PackageVersionProperty::SourceName).get());
+            }
+
+            AddOptionalJsonString(result, "Publisher", locale.Get<Manifest::Localization::Publisher>());
+            AddOptionalJsonString(result, "PublisherUrl", locale.Get<Manifest::Localization::PublisherUrl>());
+            AddOptionalJsonString(result, "PublisherSupportUrl", locale.Get<Manifest::Localization::PublisherSupportUrl>());
+            AddOptionalJsonString(result, "Author", locale.Get<Manifest::Localization::Author>());
+            AddOptionalJsonString(result, "PackageUrl", locale.Get<Manifest::Localization::PackageUrl>());
+            AddOptionalJsonString(result, "License", locale.Get<Manifest::Localization::License>());
+            AddOptionalJsonString(result, "LicenseUrl", locale.Get<Manifest::Localization::LicenseUrl>());
+            AddOptionalJsonString(result, "PrivacyUrl", locale.Get<Manifest::Localization::PrivacyUrl>());
+            AddOptionalJsonString(result, "Copyright", locale.Get<Manifest::Localization::Copyright>());
+            AddOptionalJsonString(result, "CopyrightUrl", locale.Get<Manifest::Localization::CopyrightUrl>());
+            AddOptionalJsonString(result, "ShortDescription", locale.Get<Manifest::Localization::ShortDescription>());
+            AddOptionalJsonString(result, "Description", locale.Get<Manifest::Localization::Description>());
+            AddOptionalJsonString(result, "ReleaseNotes", locale.Get<Manifest::Localization::ReleaseNotes>());
+            AddOptionalJsonString(result, "ReleaseNotesUrl", locale.Get<Manifest::Localization::ReleaseNotesUrl>());
+            AddOptionalJsonString(result, "PurchaseUrl", locale.Get<Manifest::Localization::PurchaseUrl>());
+            AddOptionalJsonString(result, "InstallationNotes", locale.Get<Manifest::Localization::InstallationNotes>());
+
+            result["Tags"] = Json::arrayValue;
+            for (const auto& tag : locale.Get<Manifest::Localization::Tags>())
+            {
+                result["Tags"].append(tag);
+            }
+            result["Agreements"] = Json::arrayValue;
+            for (const auto& agreement : locale.Get<Manifest::Localization::Agreements>())
+            {
+                Json::Value item{ Json::objectValue };
+                AddOptionalJsonString(item, "Label", agreement.Label);
+                AddOptionalJsonString(item, "Text", agreement.AgreementText);
+                AddOptionalJsonString(item, "Url", agreement.AgreementUrl);
+                result["Agreements"].append(std::move(item));
+            }
+            result["Documentation"] = Json::arrayValue;
+            for (const auto& document : locale.Get<Manifest::Localization::Documentations>())
+            {
+                Json::Value item{ Json::objectValue };
+                AddOptionalJsonString(item, "Label", document.DocumentLabel);
+                AddOptionalJsonString(item, "Url", document.DocumentUrl);
+                result["Documentation"].append(std::move(item));
+            }
+            result["Installer"] = installer ? GetInstallerJson(*installer) : Json::Value{};
+            return result;
         }
 
         void ShowAgreements(Execution::OutputStream& outputStream, const std::vector<Manifest::Agreement>& agreements) {
@@ -84,6 +191,16 @@ namespace AppInstaller::CLI::Workflow
 
     void ShowManifestInfo(Execution::Context& context)
     {
+        if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            if (!context.Get<Execution::Data::Installer>())
+            {
+                context.Reporter.Warn() << Resource::String::NoApplicableInstallers << '\n';
+            }
+            context.Reporter.WriteJson(GetManifestJson(context));
+            return;
+        }
+
         context << ShowPackageInfo << ShowInstallerInfo;
     }
 
@@ -208,6 +325,17 @@ namespace AppInstaller::CLI::Workflow
     void ShowManifestVersion(Execution::Context& context)
     {
         const auto& manifest = context.Get<Execution::Data::Manifest>();
+        if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+            Json::Value version{ Json::objectValue };
+            version["Version"] = manifest.Version;
+            AddOptionalJsonString(version, "Channel", manifest.Channel);
+            result.append(std::move(version));
+            context.Reporter.WriteJson(result);
+            return;
+        }
+
         Execution::TableOutput<2> table(context.Reporter, { Resource::String::ShowVersion, Resource::String::ShowChannel });
         table.OutputLine({ manifest.Version, manifest.Channel });
         table.Complete();

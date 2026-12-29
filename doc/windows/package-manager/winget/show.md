@@ -42,6 +42,7 @@ The following options are available.
 | **-v,--version** |  Use the specified version. The default is the latest version. |
 | **-s,--source** |   Find the application using the specified [source](source.md). |
 | **-e,--exact**     | Find the application using exact match. |
+| **--json** | Show package details in JSON format. |
 | **--versions**    | Show available versions of the application. |
 | **--scope** | Select install scope (user or machine). |
 | **-a, --architecture** | Select the architecture. |

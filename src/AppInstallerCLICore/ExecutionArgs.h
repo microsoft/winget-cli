@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace AppInstaller::CLI::Execution
@@ -197,6 +198,8 @@ namespace AppInstaller::CLI::Execution
 
             // Used for demonstration purposes
             ExperimentalArg,
+
+            JsonOutput,
 
             // This should always be at the end
             Max

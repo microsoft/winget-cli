@@ -312,6 +312,7 @@
     <ClCompile Include="ResumeFlow.cpp" />
     <ClCompile Include="Runtime.cpp" />
     <ClCompile Include="SearchRequestSerializer.cpp" />
+    <ClCompile Include="JsonOutput.cpp" />
     <ClCompile Include="ShowFlow.cpp" />
     <ClCompile Include="Sixel.cpp" />
     <ClCompile Include="SortParametersResolution.cpp" />

@@ -1,0 +1,218 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+#include "pch.h"
+#include "WorkflowCommon.h"
+#include "TestHooks.h"
+#include <Commands/FeaturesCommand.h>
+#include <Commands/ListCommand.h>
+#include <Commands/SearchCommand.h>
+#include <Commands/ShowCommand.h>
+#include <Commands/SourceCommand.h>
+#include <Commands/UpgradeCommand.h>
+#include <Workflows/SourceFlow.h>
+#include <json/json.h>
+
+using namespace TestCommon;
+using namespace AppInstaller::CLI;
+using namespace AppInstaller::CLI::Execution;
+
+namespace
+{
+    Json::Value RunJsonCommand(Command& command, TestContext& context, const std::ostringstream& output,
+        std::vector<std::string> arguments, HRESULT expected = S_OK)
+    {
+        auto previousThreadGlobals = context.SetForCurrentThread();
+        arguments.emplace_back("--json");
+        Invocation invocation{ std::move(arguments) };
+        command.ParseArguments(invocation, context.Args);
+        context.UpdateForArgs();
+        context.SetExecutingCommand(&command);
+        command.ValidateArguments(context.Args);
+        command.Execute(context);
+
+        INFO(output.str());
+        REQUIRE(context.GetTerminationHR() == expected);
+        std::istringstream input{ output.str() };
+        Json::CharReaderBuilder reader;
+        reader["failIfExtra"] = true;
+        reader["allowComments"] = false;
+        Json::Value result;
+        std::string errors;
+        REQUIRE(Json::parseFromStream(reader, input, &result, &errors));
+        return result;
+    }
+}
+
+TEST_CASE("JsonOutput_Search", "[JsonOutput][workflow]")
+{
+    TestHook::SetConsoleWidth_Override width{ std::optional<size_t>{ 20 } };
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    SearchCommand search({});
+    OverrideForOpenSource(context, CreateTestSource({ TSR::TestQuery_ReturnOne }));
+
+    SECTION("Single source and narrow terminal")
+    {
+        auto result = RunJsonCommand(search, context, output, { TSR::TestQuery_ReturnOne.Query });
+        REQUIRE(result.isArray());
+        REQUIRE(result.size() == 1);
+        REQUIRE(result[0]["Id"].asString() == "AppInstallerCliTest.TestExeInstaller");
+        REQUIRE(result[0]["Name"].asString() == "AppInstaller Test Exe Installer");
+        REQUIRE(result[0]["MatchField"].asString() == "Id");
+        REQUIRE(result[0]["MatchValue"].asString() == "TestQueryReturnOne");
+        REQUIRE_FALSE(result[0].isMember("Match"));
+        REQUIRE(result[0]["Source"].asString() == "TestSource");
+        REQUIRE(result[0]["Version"].asString() == "1.0.0.0");
+    }
+    SECTION("No matches preserve the command exit code")
+    {
+        auto result = RunJsonCommand(search, context, output, { "missing" }, APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
+        REQUIRE(result.isArray());
+        REQUIRE(result.empty());
+    }
+    SECTION("Versions")
+    {
+        auto result = RunJsonCommand(search, context, output, { TSR::TestQuery_ReturnOne.Query, "--versions" });
+        REQUIRE(result.size() == 1);
+        REQUIRE(result[0]["Version"].asString() == "1.0.0.0");
+        REQUIRE_FALSE(result[0].isMember("Channel"));
+    }
+}
+
+TEST_CASE("JsonOutput_SortedSearch", "[JsonOutput][workflow]")
+{
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    SearchCommand search({});
+    OverrideForOpenSource(context, CreateTestSource({ TSR::TestQuery_ReturnTwo }));
+    auto result = RunJsonCommand(search, context, output, { TSR::TestQuery_ReturnTwo.Query, "--sort", "id", "--descending" });
+    REQUIRE(result.size() == 2);
+    REQUIRE(result[0]["Id"].asString() > result[1]["Id"].asString());
+}
+
+TEST_CASE("JsonOutput_InstalledPackages", "[JsonOutput][workflow]")
+{
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ TSR::TestInstaller_Exe }));
+    Json::Value result;
+    SECTION("Installed packages")
+    {
+        ListCommand list({});
+        result = RunJsonCommand(list, context, output, { "--details" });
+        REQUIRE(result[0]["InstalledType"].asString() == "Exe");
+    }
+    SECTION("Available upgrades")
+    {
+        UpgradeCommand upgrade({});
+        result = RunJsonCommand(upgrade, context, output, {});
+        REQUIRE(result[0]["BlockedByPin"].isBool());
+        REQUIRE_FALSE(result[0]["BlockedByPin"].asBool());
+    }
+    REQUIRE(result.isArray());
+    REQUIRE(result.size() == 1);
+    REQUIRE(result[0]["Id"].asString() == "AppInstallerCliTest.TestExeInstaller");
+    REQUIRE(result[0]["InstalledVersion"].asString() == "1.0.0.0");
+    REQUIRE(result[0]["IsUpdateAvailable"].asBool());
+    REQUIRE(result[0]["AvailableVersion"].asString() == "3.0.0.0");
+    REQUIRE(result[0]["Source"].asString() == "TestSource");
+}
+
+TEST_CASE("JsonOutput_RejectUpgradeExecution", "[JsonOutput][command]")
+{
+    UpgradeCommand command({});
+    Args args;
+    Invocation invocation{ std::vector<std::string>{ "--json", GENERATE("--all", "Test.Package") } };
+    command.ParseArguments(invocation, args);
+    REQUIRE_THROWS_AS(command.ValidateArguments(args), CommandException);
+}
+
+TEST_CASE("JsonOutput_Show", "[JsonOutput][workflow]")
+{
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    ShowCommand show({});
+    SECTION("Selected installer")
+    {
+        OverrideForOpenSource(context, CreateTestSource({ TSR::TestQuery_ReturnOne }));
+        auto result = RunJsonCommand(show, context, output, { TSR::TestQuery_ReturnOne.Query });
+        REQUIRE(result.isObject());
+        REQUIRE(result["Id"].asString() == "AppInstallerCliTest.TestExeInstaller");
+        REQUIRE(result["Installer"]["Url"].asString() == "https://ThisIsNotUsed");
+        REQUIRE(result["Installer"]["Dependencies"].isArray());
+        REQUIRE_FALSE(result["Installer"].isMember("ProductId"));
+    }
+    SECTION("Installer dependencies")
+    {
+        auto result = RunJsonCommand(show, context, output, { "--manifest", TestDataFile("Manifest-Good-AllDependencyTypes.yaml").GetPath().u8string() });
+        const auto& dependencies = result["Installer"]["Dependencies"];
+        REQUIRE(dependencies.isArray());
+        bool found = false;
+        for (const auto& dependency : dependencies)
+        {
+            if (dependency["Id"].asString() == "Package.Dep1-x64")
+            {
+                REQUIRE(dependency["Type"].asString() == "Package");
+                REQUIRE(dependency["MinVersion"].asString() == "1.0");
+                found = true;
+            }
+        }
+        REQUIRE(found);
+    }
+    SECTION("Local manifest versions")
+    {
+        auto result = RunJsonCommand(show, context, output, { "--manifest", TestDataFile("InstallFlowTest_Exe.yaml").GetPath().u8string(), "--versions" });
+        REQUIRE(result.size() == 1);
+        REQUIRE(result[0]["Version"].asString() == "1.0.0.0");
+    }
+}
+
+TEST_CASE("JsonOutput_SourceList", "[JsonOutput][workflow]")
+{
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    SourceListCommand list({});
+    context.Override({ Workflow::GetSourceListWithFilter, [](TestContext& ctx)
+    {
+        AppInstaller::Repository::SourceDetails source;
+        source.Name = "A \"quoted\" source";
+        source.Priority = -1;
+        source.Explicit = true;
+        ctx.Add<Data::SourceList>(std::vector{ source });
+    } });
+    auto result = RunJsonCommand(list, context, output, {});
+    REQUIRE(result.size() == 1);
+    REQUIRE(result[0]["Name"].asString() == "A \"quoted\" source");
+    REQUIRE(result[0]["Priority"].asInt() == -1);
+    REQUIRE(result[0]["Explicit"].asBool());
+}
+
+TEST_CASE("JsonOutput_Features", "[JsonOutput][workflow]")
+{
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    FeaturesCommand features({});
+    auto result = RunJsonCommand(features, context, output, {});
+    REQUIRE(result.isArray());
+    for (const auto& feature : result)
+    {
+        REQUIRE(feature["Enabled"].isBool());
+        REQUIRE(feature["Name"].isString());
+    }
+}
+
+TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
+{
+    std::ostringstream output;
+    std::ostringstream diagnostics;
+    Reporter reporter{ output, std::cin };
+    reporter.SetJsonOutput(diagnostics);
+    reporter.Info() << "info";
+    reporter.Warn() << "warning";
+    reporter.Error() << "error";
+    Json::Value result{ Json::objectValue };
+    result["Enabled"] = true;
+    reporter.WriteJson(result);
+    REQUIRE(output.str() == "{\n  \"Enabled\" : true\n}\n");
+    REQUIRE(diagnostics.str() == "warningerror");
+}

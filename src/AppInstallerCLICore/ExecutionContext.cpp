@@ -1,10 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
-#include "AppInstallerRuntime.h"
 #include "Argument.h"
-#include "COMContext.h"
-#include "Command.h"
 #include "ExecutionContext.h"
 #include "Public/ShutdownMonitoring.h"
 #include <winget/Checkpoint.h>
@@ -13,6 +10,7 @@
 #include <winget/Resources.h>
 #include <winget/UserSettings.h>
 #include <winget/NetworkSettings.h>
+#include <iostream>
 
 using namespace AppInstaller::Checkpoints;
 
@@ -150,6 +148,12 @@ namespace AppInstaller::CLI::Execution
         else if (Args.Contains(Args::Type::NoProxy))
         {
             Network().SetProxyUri(std::nullopt);
+        }
+
+        if (Args.Contains(Args::Type::JsonOutput) && !Args.Contains(Args::Type::Help))
+        {
+            SetFlags(ContextFlag::DisableInteractivity);
+            Reporter.SetJsonOutput(std::cerr);
         }
 
         // Set visual style

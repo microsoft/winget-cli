@@ -6,6 +6,8 @@
 #include "PromptFlow.h"
 #include "TableOutput.h"
 #include "WorkflowBase.h"
+#include "JsonOutput.h"
+#include <json/json.h>
 
 namespace AppInstaller::CLI::Workflow
 {
@@ -174,6 +176,25 @@ namespace AppInstaller::CLI::Workflow
     void ListSources(Execution::Context& context)
     {
         const std::vector<Repository::SourceDetails>& sources = context.Get<Data::SourceList>();
+
+        if (context.Args.Contains(Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+            for (const auto& source : sources)
+            {
+                Json::Value item{ Json::objectValue };
+                item["Name"] = source.Name;
+                AddOptionalJsonString(item, "Argument", source.Arg);
+                AddOptionalJsonString(item, "Type", source.Type);
+                AddOptionalJsonString(item, "Identifier", source.Identifier);
+                AddOptionalJsonString(item, "TrustLevel", Repository::GetSourceTrustLevelForDisplay(source.TrustLevel));
+                item["Explicit"] = source.Explicit;
+                item["Priority"] = source.Priority;
+                result.append(std::move(item));
+            }
+            context.Reporter.WriteJson(result);
+            return;
+        }
 
         if (context.Args.Contains(Args::Type::SourceName))
         {

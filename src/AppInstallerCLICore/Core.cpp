@@ -9,12 +9,12 @@
 #include <winget/AdminSettings.h>
 #include <winget/UserSettings.h>
 #include <winget/NetworkSettings.h>
-#include "Commands/InstallCommand.h"
 #include "COMContext.h"
 #include <AppInstallerFileLogger.h>
 #include <winget/OutputDebugStringLogger.h>
 #include <winget/Resources.h>
 #include "Public/ShutdownMonitoring.h"
+#include <iostream>
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
 #include <winget/Debugging.h>
@@ -268,7 +268,15 @@ namespace AppInstaller::CLI
         // Exceptions specific to parsing the arguments of a command
         catch (const CommandException& ce)
         {
-            command->OutputHelp(context.Reporter, &ce);
+            // Parsing can fail after --json but before UpdateForArgs selects the output channel.
+            if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+            {
+                std::cerr << ce.Message() << '\n';
+            }
+            else
+            {
+                command->OutputHelp(context.Reporter, &ce);
+            }
             AICLI_LOG(CLI, Error, << "Error encountered parsing command line: " << ce.Message());
             return APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS;
         }

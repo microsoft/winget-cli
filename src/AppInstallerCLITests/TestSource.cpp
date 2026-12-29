@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
-#include "TestCommon.h"
 #include "TestSource.h"
 
 using namespace AppInstaller;
@@ -49,6 +48,12 @@ namespace TestCommon
             return LocIndString{ VersionManifest.Version };
         case PackageVersionProperty::Channel:
             return LocIndString{ VersionManifest.Channel };
+        case PackageVersionProperty::SourceName:
+            if (auto source = Source.lock())
+            {
+                return LocIndString{ source->GetDetails().Name };
+            }
+            return {};
         case PackageVersionProperty::SourceIdentifier:
             return LocIndString{ Source.lock()->GetIdentifier() };
         case PackageVersionProperty::Publisher:
@@ -433,7 +438,7 @@ namespace TestCommon
 
     std::string_view TestSourceFactory::TypeName() const
     {
-        return "*TestSource"sv;
+        return "*TestSource";
     }
 
     std::shared_ptr<ISourceReference> TestSourceFactory::Create(const SourceDetails& details)

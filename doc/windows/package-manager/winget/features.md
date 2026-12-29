@@ -16,6 +16,8 @@ You can find the latest up to date information on the [experimental features](..
 
 ## Usage
 
+Use `winget features --json` to list experimental features in JSON format.
+
 ![features command](images/features.png)
 
 Notice above that the status of each feature is listed.  If the feature is **disabled** you will not be able to use it.  If the feature is **enabled** you will notice that the command will be available to you through winget.

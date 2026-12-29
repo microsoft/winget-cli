@@ -8,6 +8,8 @@
 #include "ShowFlow.h"
 #include "Sixel.h"
 #include "TableOutput.h"
+#include "JsonOutput.h"
+#include <json/json.h>
 #include <winget/UserSettings.h>
 #include <winget/ManifestComparator.h>
 #include <winget/FileCache.h>
@@ -441,6 +443,40 @@ namespace AppInstaller::CLI::Workflow
             {
                 ShowSingleLineField(outputStream, label, Utility::LocIndView{ itr->second });
             }
+        }
+
+        void AddInstalledPackageDetails(Json::Value& package, const IPackageVersion& installed)
+        {
+            AddOptionalJsonString(package, "Publisher", installed.GetProperty(PackageVersionProperty::Publisher).get());
+            AddOptionalJsonString(package, "Channel", installed.GetProperty(PackageVersionProperty::Channel).get());
+            AddOptionalJsonString(package, "LocalId", installed.GetProperty(PackageVersionProperty::Id).get());
+
+            auto addValues = [&](const char* name, PackageVersionMultiProperty property)
+            {
+                Json::Value values{ Json::arrayValue };
+                for (const auto& value : installed.GetMultiProperty(property))
+                {
+                    values.append(value.get());
+                }
+                package[name] = std::move(values);
+            };
+            addValues("PackageFamilyNames", PackageVersionMultiProperty::PackageFamilyName);
+            addValues("ProductCodes", PackageVersionMultiProperty::ProductCode);
+            addValues("UpgradeCodes", PackageVersionMultiProperty::UpgradeCode);
+
+            const auto metadata = installed.GetMetadata();
+            auto addMetadata = [&](const char* name, PackageVersionMetadata key)
+            {
+                if (auto itr = metadata.find(key); itr != metadata.end())
+                {
+                    AddOptionalJsonString(package, name, itr->second);
+                }
+            };
+            addMetadata("InstalledType", PackageVersionMetadata::InstalledType);
+            addMetadata("InstalledScope", PackageVersionMetadata::InstalledScope);
+            addMetadata("InstalledArchitecture", PackageVersionMetadata::InstalledArchitecture);
+            addMetadata("InstalledLocale", PackageVersionMetadata::InstalledLocale);
+            addMetadata("InstalledLocation", PackageVersionMetadata::InstalledLocation);
         }
 
         // Outputs every package "line" with many details, with a format similar to the `show` command.
@@ -1055,6 +1091,32 @@ namespace AppInstaller::CLI::Workflow
                     mask, GetMatchCriteriaSortKey(line.Match->MatchCriteria));
             }, params);
 
+        if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+            for (const auto& line : lines)
+            {
+                Json::Value package{ Json::objectValue };
+                package["Id"] = line.Version->GetProperty(PackageVersionProperty::Id).get();
+                package["Name"] = line.Version->GetProperty(PackageVersionProperty::Name).get();
+                package["Version"] = line.Version->GetProperty(PackageVersionProperty::Version).get();
+                AddOptionalJsonString(package, "Source", line.Version->GetProperty(PackageVersionProperty::SourceName).get());
+                const auto& match = line.Match->MatchCriteria;
+                if (!match.Value.empty())
+                {
+                    package["MatchField"] = std::string{ ToString(match.Field) };
+                    package["MatchValue"] = match.Value;
+                }
+                result.append(std::move(package));
+            }
+            if (searchResult.Truncated)
+            {
+                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+            }
+            context.Reporter.WriteJson(result);
+            return;
+        }
+
         Execution::TableOutput<5> table(context.Reporter,
             {
                 Resource::String::SearchName,
@@ -1154,7 +1216,8 @@ namespace AppInstaller::CLI::Workflow
         const bool ignoreUnknown = context.Args.Contains(Execution::Args::Type::IgnoreUnknown);
 
         auto &source = context.Get<Execution::Data::Source>();
-        bool shouldShowSource = source.IsComposite() && source.GetAvailableSources().size() > 1;
+        const bool json = context.Args.Contains(Execution::Args::Type::JsonOutput);
+        const bool shouldShowSource = json || (source.IsComposite() && source.GetAvailableSources().size() > 1);
         bool sourceFilterProvided = context.Args.Contains(Execution::Args::Type::Source);
 
         PinBehavior pinBehavior;
@@ -1280,6 +1343,54 @@ namespace AppInstaller::CLI::Workflow
             }
         }
 
+        if (json)
+        {
+            Json::Value result{ Json::arrayValue };
+            enum class UpgradeStatus : uint8_t { Available, RequiresExplicitUpgrade, BlockedByPin };
+            auto appendPackages = [&](std::vector<InstalledPackagesTableLine>& packages, UpgradeStatus status)
+            {
+                SortInstalledPackagesTableLines(context, packages);
+                for (const auto& line : packages)
+                {
+                    Json::Value package{ Json::objectValue };
+                    package["Id"] = line.Id.get();
+                    package["Name"] = line.Name.get();
+                    package["InstalledVersion"] = line.InstalledVersion.get();
+                    package["IsUpdateAvailable"] = !line.AvailableVersion.empty();
+                    AddOptionalJsonString(package, "AvailableVersion", line.AvailableVersion.get());
+                    AddOptionalJsonString(package, "Source", line.Source.get());
+                    if (m_onlyShowUpgrades)
+                    {
+                        package["RequiresExplicitUpgrade"] = status == UpgradeStatus::RequiresExplicitUpgrade;
+                        package["BlockedByPin"] = status == UpgradeStatus::BlockedByPin;
+                    }
+                    if (context.Args.Contains(Execution::Args::Type::ListDetails))
+                    {
+                        AddInstalledPackageDetails(package, *line.InstalledPackageVersion);
+                    }
+                    result.append(std::move(package));
+                }
+            };
+            appendPackages(lines, UpgradeStatus::Available);
+            appendPackages(linesForExplicitUpgrade, UpgradeStatus::RequiresExplicitUpgrade);
+            appendPackages(linesForPins, UpgradeStatus::BlockedByPin);
+
+            if (searchResult.Truncated)
+            {
+                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+            }
+            if (packagesWithUnknownVersionSkipped && !ignoreUnknown)
+            {
+                context.Reporter.Warn() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << '\n';
+            }
+            if (packagesWithUserPinsSkipped)
+            {
+                context.Reporter.Warn() << Resource::String::UpgradePinnedByUserCount(packagesWithUserPinsSkipped) << '\n';
+            }
+            context.Reporter.WriteJson(result);
+            return;
+        }
+
         OutputInstalledPackages(context, lines);
 
         if (lines.empty())
@@ -1368,6 +1479,19 @@ namespace AppInstaller::CLI::Workflow
         if (searchResult.Matches.size() == 0)
         {
             Logging::Telemetry().LogNoAppMatch();
+
+            if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+            {
+                if (m_operationType != OperationType::Show || context.Args.Contains(Execution::Args::Type::ListVersions))
+                {
+                    context.Reporter.WriteJson(Json::Value{ Json::arrayValue });
+                }
+                else
+                {
+                    context.Reporter.Error() << Resource::String::NoPackageFound << '\n';
+                }
+                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
+            }
             
             switch (m_operationType)
             {
@@ -1918,6 +2042,20 @@ namespace AppInstaller::CLI::Workflow
     void ShowAppVersions(Execution::Context& context)
     {
         auto versions = GetAllAvailableVersions(context.Get<Execution::Data::Package>())->GetVersionKeys();
+
+        if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+            for (const auto& version : versions)
+            {
+                Json::Value item{ Json::objectValue };
+                item["Version"] = version.Version;
+                AddOptionalJsonString(item, "Channel", version.Channel);
+                result.append(std::move(item));
+            }
+            context.Reporter.WriteJson(result);
+            return;
+        }
 
         Execution::TableOutput<2> table(context.Reporter, { Resource::String::ShowVersion, Resource::String::ShowChannel });
         for (const auto& version : versions)

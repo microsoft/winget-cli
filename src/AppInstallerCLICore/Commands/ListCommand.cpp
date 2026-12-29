@@ -14,6 +14,7 @@ namespace AppInstaller::CLI
     std::vector<Argument> ListCommand::GetArguments() const
     {
         return {
+            Argument::ForType(Execution::Args::Type::JsonOutput),
             Argument::ForType(Execution::Args::Type::Query),
             Argument::ForType(Execution::Args::Type::Id),
             Argument::ForType(Execution::Args::Type::Name),
@@ -71,6 +72,8 @@ namespace AppInstaller::CLI
         case Execution::Args::Type::Command:
             context <<
                 Workflow::CompleteWithSingleSemanticsForValueUsingExistingSource(valueType);
+            break;
+        default:
             break;
         }
     }

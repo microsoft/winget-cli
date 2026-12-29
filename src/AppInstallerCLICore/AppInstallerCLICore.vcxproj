@@ -337,6 +337,7 @@
     <ClInclude Include="ExecutionProgress.h" />
     <ClInclude Include="ExecutionReporter.h" />
     <ClInclude Include="Invocation.h" />
+    <ClInclude Include="JsonOutput.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="PortableInstaller.h" />
     <ClInclude Include="Public\AppInstallerCLICore.h" />

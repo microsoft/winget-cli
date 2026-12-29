@@ -4,6 +4,7 @@
 #include "ExecutionReporter.h"
 #include <AppInstallerErrors.h>
 #include <charconv>
+#include <json/json.h>
 #include <limits>
 
 
@@ -108,6 +109,7 @@ namespace AppInstaller::CLI::Execution
         m_consoleStreams = other.m_consoleStreams;
 
         SetChannel(other.m_channel);
+        m_diagnostics = other.m_diagnostics;
 
         if (other.m_style.has_value())
         {
@@ -133,6 +135,11 @@ namespace AppInstaller::CLI::Execution
         if (WI_AreAllFlagsClear(m_enabledLevels, level))
         {
             return OutputStream(*m_out, false, false);
+        }
+
+        if (m_diagnostics && (level == Level::Warning || level == Level::Error))
+        {
+            return OutputStream(*m_diagnostics, true, false);
         }
 
         OutputStream result = GetBasicOutputStream();
@@ -166,6 +173,7 @@ namespace AppInstaller::CLI::Execution
     void Reporter::SetChannel(Channel channel)
     {
         m_channel = channel;
+        m_diagnostics.reset();
 
         if (m_channel != Channel::Output)
         {
@@ -173,6 +181,21 @@ namespace AppInstaller::CLI::Execution
             m_spinner.reset();
             m_progressBar.reset();
         }
+    }
+
+    void Reporter::SetJsonOutput(std::ostream& diagnostics)
+    {
+        SetChannel(Channel::Json);
+        m_diagnostics = std::make_shared<BaseStream>(diagnostics, true, false);
+    }
+
+    void Reporter::WriteJson(const ::Json::Value& value, bool prettyPrint)
+    {
+        ::Json::StreamWriterBuilder writer;
+        writer["indentation"] = prettyPrint ? "  " : "";
+        writer["commentStyle"] = "None";
+        writer["emitUTF8"] = true;
+        Json() << ::Json::writeString(writer, value) << '\n' << std::flush;
     }
 
     void Reporter::SetStyle(VisualStyle style)
@@ -560,6 +583,11 @@ namespace AppInstaller::CLI::Execution
             m_out->Disable();
         }
         m_out->RestoreDefault();
+    }
+
+    bool Reporter::IsLevelEnabled(Level reporterLevel) const
+    {
+        return WI_AreAllFlagsSet(m_enabledLevels, reporterLevel);
     }
 
     void Reporter::SetLevelMask(Level reporterLevel, bool setEnabled) {
