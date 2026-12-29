@@ -302,6 +302,8 @@ jsoncpp
 JToken
 JValue
 Kaido
+Kaj
+kjanat
 KNOWNFOLDERID
 kool
 ktf
