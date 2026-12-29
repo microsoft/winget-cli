@@ -97,7 +97,7 @@ If the query provided to **winget** does not result in a single application, the
 
 The query is matched against **Id**, **Name**, and **Moniker** (case-insensitive by default, or case-sensitive with **--exact**), as well as **PackageFamilyName** and **ProductCode** identifiers. Commands and tags aren't used to resolve an **install** query. For indexed sources, when several applications match, results are ordered by the field that matched: **Id** matches are listed first, followed by **Name**, then **Moniker**. For a positional query without field filters, results from REST sources aren't assigned field match criteria, so with equal source priorities an indexed **Moniker** match can be listed before a REST **Id** match. When a field filter such as **--id** is used, REST results can receive that field's match criterion.
 
-A moniker is an optional short alias defined in the package manifest (for example, `vscode` for Visual Studio Code). If a moniker is unique, you can install the application by using the moniker as the query or with **--moniker**:
+A moniker is an optional short alias defined in the package manifest (for example, `vscode` for Visual Studio Code). You can install the application by using the moniker as a positional query if that query resolves to a single application after source-priority filtering. A positional query can also match another application's **Id** or **Name**, so even a unique moniker can produce multiple matches; use **--moniker** to restrict matching to the moniker field:
 
 ```CMD
 winget install vscode
