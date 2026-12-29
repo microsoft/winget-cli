@@ -27,7 +27,7 @@ Use the existing command parser, query workflows, and JSON channel in the report
 | `list`                                   | An array with `Id`, `Name`, `InstalledVersion` and `IsUpdateAvailable`. Include `Source` and `AvailableVersion` when known. Use `--details` for local identifiers and installation metadata. |
 | `upgrade` or `list --upgrade-available`  | An array of available upgrades. `RequiresExplicitUpgrade` and `BlockedByPin` distinguish groups that appear in separate tables.                                                              |
 | `show`                                   | A package object with localized details and the selected installer, including its dependencies. `Installer` is null if no installer applies.                                                 |
-| `show --versions` or `search --versions` | An array of versions with an optional `Channel`.                                                                                                                                             |
+| `show --versions` or `search --versions` | An array with `Id`, `Version` and an optional `Channel`.                                                                                                                                     |
 | `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`. `TrustLevel` is an array of flags.                                               |
 | `features`                               | An array with `Name`, `Enabled`, `Property` and `Link`.                                                                                                                                      |
 

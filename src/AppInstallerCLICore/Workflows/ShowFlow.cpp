@@ -329,6 +329,7 @@ namespace AppInstaller::CLI::Workflow
         {
             Json::Value result{ Json::arrayValue };
             Json::Value version{ Json::objectValue };
+            version["Id"] = manifest.Id;
             version["Version"] = manifest.Version;
             AddOptionalJsonString(version, "Channel", manifest.Channel);
             result.append(std::move(version));

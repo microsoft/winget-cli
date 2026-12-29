@@ -2041,14 +2041,22 @@ namespace AppInstaller::CLI::Workflow
 
     void ShowAppVersions(Execution::Context& context)
     {
-        auto versions = GetAllAvailableVersions(context.Get<Execution::Data::Package>())->GetVersionKeys();
+        const auto& package = context.Get<Execution::Data::Package>();
+        auto versions = GetAllAvailableVersions(package)->GetVersionKeys();
 
         if (context.Args.Contains(Execution::Args::Type::JsonOutput))
         {
+            if (context.Get<Execution::Data::SearchResult>().Truncated)
+            {
+                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+            }
+
+            const auto id = package->GetProperty(PackageProperty::Id);
             Json::Value result{ Json::arrayValue };
             for (const auto& version : versions)
             {
                 Json::Value item{ Json::objectValue };
+                item["Id"] = id.get();
                 item["Version"] = version.Version;
                 AddOptionalJsonString(item, "Channel", version.Channel);
                 result.append(std::move(item));

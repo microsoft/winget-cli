@@ -43,6 +43,24 @@ namespace
     }
 }
 
+TEST_CASE("JsonOutput_ParseError", "[JsonOutput][command]")
+{
+    SearchCommand command({});
+    Args args;
+    SECTION("The flag can follow an invalid argument")
+    {
+        Invocation invocation{ std::vector<std::string>{ "--bogus", "--json" } };
+        REQUIRE_THROWS_AS(command.ParseArguments(invocation, args), CommandException);
+        REQUIRE(args.Contains(Args::Type::JsonOutput));
+    }
+    SECTION("A value or positional argument does not select JSON")
+    {
+        Invocation invocation{ std::vector<std::string>{ "--bogus", GENERATE("--query", "--"), "--json" } };
+        REQUIRE_THROWS_AS(command.ParseArguments(invocation, args), CommandException);
+        REQUIRE_FALSE(args.Contains(Args::Type::JsonOutput));
+    }
+}
+
 TEST_CASE("JsonOutput_Search", "[JsonOutput][workflow]")
 {
     TestHook::SetConsoleWidth_Override width{ std::optional<size_t>{ 20 } };
@@ -74,6 +92,7 @@ TEST_CASE("JsonOutput_Search", "[JsonOutput][workflow]")
     {
         auto result = RunJsonCommand(search, context, output, { TSR::TestQuery_ReturnOne.Query, "--versions" });
         REQUIRE(result.size() == 1);
+        REQUIRE(result[0]["Id"].asString() == "AppInstallerCliTest.TestExeInstaller");
         REQUIRE(result[0]["Version"].asString() == "1.0.0.0");
         REQUIRE_FALSE(result[0].isMember("Channel"));
     }
@@ -163,6 +182,7 @@ TEST_CASE("JsonOutput_Show", "[JsonOutput][workflow]")
     {
         auto result = RunJsonCommand(show, context, output, { "--manifest", TestDataFile("InstallFlowTest_Exe.yaml").GetPath().u8string(), "--versions" });
         REQUIRE(result.size() == 1);
+        REQUIRE(result[0]["Id"].asString() == "AppInstallerCliTest.TestExeInstaller");
         REQUIRE(result[0]["Version"].asString() == "1.0.0.0");
     }
 }

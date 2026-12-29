@@ -377,7 +377,7 @@ namespace AppInstaller::CLI
         ParseArgumentsStateMachine& operator=(const ParseArgumentsStateMachine&) = delete;
 
         ParseArgumentsStateMachine(ParseArgumentsStateMachine&&) = default;
-        ParseArgumentsStateMachine& operator=(ParseArgumentsStateMachine&&) = default;
+        ParseArgumentsStateMachine& operator=(ParseArgumentsStateMachine&&) = delete;
 
         // Processes the next argument from the invocation.
         // Returns true if there was an argument to process;
@@ -385,7 +385,7 @@ namespace AppInstaller::CLI
         bool Step();
 
         // Throws if there was an error during the prior step.
-        void ThrowIfError() const;
+        void ThrowIfError();
 
         // The current state of the state machine.
         // An empty state indicates that the next argument can be anything.
@@ -455,11 +455,20 @@ namespace AppInstaller::CLI
         return true;
     }
 
-    void ParseArgumentsStateMachine::ThrowIfError() const
+    void ParseArgumentsStateMachine::ThrowIfError()
     {
         if (m_state.Exception())
         {
-            throw m_state.Exception().value();
+            auto error = *m_state.Exception();
+            // Parse the rest to distinguish a later --json flag from a literal argument value.
+            if (std::any_of(m_arguments.begin(), m_arguments.end(), [](const Argument& arg)
+                {
+                    return arg.ExecArgType() == Execution::Args::Type::JsonOutput;
+                }))
+            {
+                while (Step());
+            }
+            throw error;
         }
         // If the next argument was to be a value, but none was provided, convert it to an exception.
         else if (m_state.Type() && m_invocationItr == m_invocation.end())
@@ -588,6 +597,10 @@ namespace AppInstaller::CLI
             // This is an arg name, find it and process its value if needed.
             // Skip the double arg identifier chars.
             size_t argStart = currArg.find_first_not_of(APPINSTALLER_CLI_ARGUMENT_IDENTIFIER_CHAR);
+            if (argStart == std::string_view::npos)
+            {
+                return CommandException(Resource::String::InvalidNameError(currArg));
+            }
             std::string_view argName = currArg.substr(argStart);
             bool argFound = false;
 
@@ -1041,7 +1054,7 @@ namespace AppInstaller::CLI
         if (!Settings::GroupPolicies().IsEnabled(Settings::TogglePolicy::Policy::WinGet))
         {
             AICLI_LOG(CLI, Error, << "WinGet is disabled by group policy");
-            throw Settings::GroupPolicyException::GroupPolicyException(Settings::TogglePolicy::Policy::WinGet);
+            throw Settings::GroupPolicyException(Settings::TogglePolicy::Policy::WinGet);
         }
 
         AICLI_LOG(CLI, Info, << "Executing command: " << Name());
