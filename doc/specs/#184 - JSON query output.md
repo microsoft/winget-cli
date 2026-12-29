@@ -28,7 +28,7 @@ Use the existing command parser, query workflows, and JSON channel in the report
 | `upgrade` or `list --upgrade-available`  | An array of available upgrades. `RequiresExplicitUpgrade` and `BlockedByPin` distinguish groups that appear in separate tables.                                                              |
 | `show`                                   | A package object with localized details and the selected installer, including its dependencies. `Installer` is null if no installer applies.                                                 |
 | `show --versions` or `search --versions` | An array of versions with an optional `Channel`.                                                                                                                                             |
-| `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`.                                                                                  |
+| `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`. `TrustLevel` is an array of flags.                                               |
 | `features`                               | An array with `Name`, `Enabled`, `Property` and `Link`.                                                                                                                                      |
 
 WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries run without interactive prompts. Users must resolve any required source agreements before running a query or explicitly accept them.

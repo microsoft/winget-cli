@@ -193,9 +193,25 @@ namespace AppInstaller::CLI::Execution
     {
         ::Json::StreamWriterBuilder writer;
         writer["indentation"] = prettyPrint ? "  " : "";
+        writer["enableYAMLCompatibility"] = prettyPrint;
         writer["commentStyle"] = "None";
         writer["emitUTF8"] = true;
-        Json() << ::Json::writeString(writer, value) << '\n' << std::flush;
+
+        const auto serialized = ::Json::writeString(writer, value);
+        std::string_view remaining{ serialized };
+        auto output = Json();
+        if (prettyPrint)
+        {
+            // JsonCpp starts nested objects and arrays on a new line. Literal newlines
+            // only occur outside JSON strings, so joining these lines preserves values.
+            constexpr std::string_view separator = ": \n";
+            for (auto pos = remaining.find(separator); pos != std::string_view::npos; pos = remaining.find(separator))
+            {
+                output << remaining.substr(0, pos) << ": ";
+                remaining.remove_prefix(remaining.find_first_not_of(' ', pos + separator.size()));
+            }
+        }
+        output << remaining << '\n' << std::flush;
     }
 
     void Reporter::SetStyle(VisualStyle style)

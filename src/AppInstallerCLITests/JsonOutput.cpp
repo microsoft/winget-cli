@@ -178,10 +178,18 @@ TEST_CASE("JsonOutput_SourceList", "[JsonOutput][workflow]")
         source.Name = "A \"quoted\" source";
         source.Priority = -1;
         source.Explicit = true;
-        ctx.Add<Data::SourceList>(std::vector{ source });
+        auto trustedSource = source;
+        trustedSource.Name = "Trusted source";
+        trustedSource.TrustLevel = AppInstaller::Repository::SourceTrustLevel::Trusted | AppInstaller::Repository::SourceTrustLevel::StoreOrigin;
+        ctx.Add<Data::SourceList>(std::vector{ source, trustedSource });
     } });
     auto result = RunJsonCommand(list, context, output, {});
-    REQUIRE(result.size() == 1);
+    REQUIRE(result.size() == 2);
+    REQUIRE(result[0]["TrustLevel"].isArray());
+    REQUIRE(result[0]["TrustLevel"].empty());
+    REQUIRE(result[1]["TrustLevel"].size() == 2);
+    REQUIRE(result[1]["TrustLevel"][0].asString() == "Trusted");
+    REQUIRE(result[1]["TrustLevel"][1].asString() == "StoreOrigin");
     REQUIRE(result[0]["Name"].asString() == "A \"quoted\" source");
     REQUIRE(result[0]["Priority"].asInt() == -1);
     REQUIRE(result[0]["Explicit"].asBool());
@@ -211,8 +219,8 @@ TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
     reporter.Warn() << "warning";
     reporter.Error() << "error";
     Json::Value result{ Json::objectValue };
-    result["Enabled"] = true;
+    result["Features"][0]["Enabled"] = true;
     reporter.WriteJson(result);
-    REQUIRE(output.str() == "{\n  \"Enabled\" : true\n}\n");
+    REQUIRE(output.str() == "{\n  \"Features\": [\n    {\n      \"Enabled\": true\n    }\n  ]\n}\n");
     REQUIRE(diagnostics.str() == "warningerror");
 }

@@ -187,7 +187,12 @@ namespace AppInstaller::CLI::Workflow
                 AddOptionalJsonString(item, "Argument", source.Arg);
                 AddOptionalJsonString(item, "Type", source.Type);
                 AddOptionalJsonString(item, "Identifier", source.Identifier);
-                AddOptionalJsonString(item, "TrustLevel", Repository::GetSourceTrustLevelForDisplay(source.TrustLevel));
+                auto& trustLevels = item["TrustLevel"];
+                trustLevels = Json::arrayValue;
+                for (auto level : Repository::SourceTrustLevelFlagToList(source.TrustLevel))
+                {
+                    trustLevels.append(std::string{ level });
+                }
                 item["Explicit"] = source.Explicit;
                 item["Priority"] = source.Priority;
                 result.append(std::move(item));
