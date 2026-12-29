@@ -1,5 +1,5 @@
 ---
-author: Kaj Kowalski @kjanat, AI assistance
+author: Kaj Kowalski @kjanat
 created on: 2026-12-28
 last updated: 2026-12-29
 issue id: 184
@@ -33,8 +33,6 @@ Use the existing command parser, query workflows, and JSON channel in the report
 
 WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries run without interactive prompts. Users must resolve any required source agreements before running a query or explicitly accept them.
 
-This change leaves manifests, package validation, settings, COM interfaces and PowerShell cmdlets unchanged.
-
 ## UI/UX Design
 
 For a query with no matching packages, `winget search --id Missing.Package --exact --json` writes the following array and returns the existing no-match exit code.
@@ -61,7 +59,7 @@ Check the process exit code before consuming results. A failed operation may pro
 
 ### Compatibility
 
-Commands keep their existing output without the flag. Consumers should ignore additional properties and handle missing optional values.
+WinGet uses the same JSON property names in every language.
 
 ### Performance, Power, and Efficiency
 
