@@ -193,7 +193,7 @@ namespace AppInstaller::CLI
             return { type, "details"_liv };
 
         case Execution::Args::Type::JsonOutput:
-            return { type, "json"_liv };
+            return { type, "json"_liv, 'j' };
 
         // Package table sorting
         case Execution::Args::Type::Sort:

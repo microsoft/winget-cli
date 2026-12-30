@@ -15,8 +15,8 @@ namespace AppInstaller::CLI
     std::vector<Argument> SearchCommand::GetArguments() const
     {
         return {
-            Argument::ForType(Execution::Args::Type::JsonOutput),
             Argument::ForType(Execution::Args::Type::Query),
+            Argument::ForType(Execution::Args::Type::JsonOutput),
             Argument::ForType(Execution::Args::Type::Id),
             Argument::ForType(Execution::Args::Type::Name),
             Argument::ForType(Execution::Args::Type::Moniker),

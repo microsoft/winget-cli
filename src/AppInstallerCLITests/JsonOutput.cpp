@@ -22,7 +22,7 @@ namespace
         std::vector<std::string> arguments, HRESULT expected = S_OK)
     {
         auto previousThreadGlobals = context.SetForCurrentThread();
-        arguments.emplace_back("--json");
+        arguments.emplace_back(GENERATE("--json", "-j"));
         Invocation invocation{ std::move(arguments) };
         command.ParseArguments(invocation, context.Args);
         context.UpdateForArgs();
@@ -47,15 +47,16 @@ TEST_CASE("JsonOutput_ParseError", "[JsonOutput][command]")
 {
     SearchCommand command({});
     Args args;
+    const auto flag = GENERATE("--json", "-j");
     SECTION("The flag can follow an invalid argument")
     {
-        Invocation invocation{ std::vector<std::string>{ "--bogus", "--json" } };
+        Invocation invocation{ std::vector<std::string>{ "--bogus", flag } };
         REQUIRE_THROWS_AS(command.ParseArguments(invocation, args), CommandException);
         REQUIRE(args.Contains(Args::Type::JsonOutput));
     }
     SECTION("A value or positional argument does not select JSON")
     {
-        Invocation invocation{ std::vector<std::string>{ "--bogus", GENERATE("--query", "--"), "--json" } };
+        Invocation invocation{ std::vector<std::string>{ "--bogus", GENERATE("--query", "--"), flag } };
         REQUIRE_THROWS_AS(command.ParseArguments(invocation, args), CommandException);
         REQUIRE_FALSE(args.Contains(Args::Type::JsonOutput));
     }
@@ -141,7 +142,8 @@ TEST_CASE("JsonOutput_RejectUpgradeExecution", "[JsonOutput][command]")
 {
     UpgradeCommand command({});
     Args args;
-    Invocation invocation{ std::vector<std::string>{ "--json", GENERATE("--all", "Test.Package") } };
+    const auto flag = GENERATE("--json", "-j");
+    Invocation invocation{ std::vector<std::string>{ flag, GENERATE("--all", "Test.Package") } };
     command.ParseArguments(invocation, args);
     REQUIRE_THROWS_AS(command.ValidateArguments(args), CommandException);
 }

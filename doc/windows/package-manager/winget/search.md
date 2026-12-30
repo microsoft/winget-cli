@@ -49,7 +49,7 @@ Search strings can be filtered with the following options.
 | **-e, --exact** | Find package using exact match. |
 | **--header** | Optional Windows-Package-Manager REST source HTTP header. |
 | **--accept-source-agreements** | Accept all source agreements during source operations. |
-| **--json** | Show search results in JSON format. |
+| **-j, --json** | Show search results in JSON format. |
 | **--versions** | Show available versions of the package. |
 | **--sort** | Sort package results by a field; repeat to add tie-breakers. |
 | **--ascending, --asc** | Sort package results in ascending order. |

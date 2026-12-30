@@ -1,7 +1,7 @@
 ---
 author: Kaj Kowalski @kjanat
 created on: 2026-12-28
-last updated: 2026-12-29
+last updated: 2026-12-30
 issue id: 184
 ---
 
@@ -11,7 +11,7 @@ For [#184](https://github.com/microsoft/winget-cli/issues/184)
 
 ## Abstract
 
-Add a `--json` flag to six query commands. Each command writes one JSON value to standard output with two-space indentation. Warnings and errors go to standard error. WinGet omits empty optional strings.
+Add `--json` (short form `-j`) to six query commands. Each command writes one JSON value to standard output with two-space indentation. Warnings and errors go to standard error. WinGet omits empty optional strings.
 
 ## Inspiration
 

@@ -15,8 +15,8 @@ namespace AppInstaller::CLI
     std::vector<Argument> ShowCommand::GetArguments() const
     {
         return {
-            Argument::ForType(Execution::Args::Type::JsonOutput),
             Argument::ForType(Execution::Args::Type::Query),
+            Argument::ForType(Execution::Args::Type::JsonOutput),
             // The manifest argument from Argument::ForType can be blocked by Group Policy but we don't want that here
             Argument{ Execution::Args::Type::Manifest, Resource::String::ManifestArgumentDescription, ArgumentType::Standard, Argument::Visibility::Help },
             Argument::ForType(Execution::Args::Type::Id),

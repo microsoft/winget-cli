@@ -39,8 +39,8 @@ namespace AppInstaller::CLI
     std::vector<Argument> UpgradeCommand::GetArguments() const
     {
         return {
-            Argument::ForType(Args::Type::JsonOutput),
             Argument::ForType(Args::Type::MultiQuery),      // -q
+            Argument::ForType(Args::Type::JsonOutput),      // -j
             Argument::ForType(Args::Type::Manifest),        // -m
             Argument::ForType(Args::Type::Id),
             Argument::ForType(Args::Type::Name),
