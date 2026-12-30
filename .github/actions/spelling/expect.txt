@@ -232,6 +232,7 @@ gwgse
 gwgso
 gwgus
 gwgv
+Gyan
 Hackathon
 hashtables
 helplib
@@ -334,6 +335,7 @@ LPICONDIR
 LPICONDIRENTRY
 LPICONIMAGE
 lpitemidlist
+LPPROC
 LPSTR
 lpsz
 LPVOID
@@ -351,6 +353,7 @@ MAJORVERSION
 MAKEWORD
 malware
 mapdatafolding
+MAXDWORD
 Maxed
 MAXLENGTH
 maxvalue
@@ -599,7 +602,9 @@ sqlite
 Srinivasan
 SRL
 srs
+STARTF
 STARTUPINFOEX
+STARTUPINFOEXW
 STDMETHODCALLTYPE
 storeapps
 storeorigin
@@ -675,6 +680,7 @@ URLZONE
 USEDEFAULT
 userfilesetting
 userprofile
+USESTDHANDLES
 uswgp
 uwp
 VALUENAMECASE
