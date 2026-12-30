@@ -349,6 +349,9 @@
     <ClCompile Include="ExecutionReporter.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="JsonOutput.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="TableOutput.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

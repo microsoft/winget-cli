@@ -30,8 +30,8 @@ namespace AppInstaller::CLI::Workflow
         Json::Value GetInstallerJson(const Manifest::ManifestInstaller& installer)
         {
             Json::Value result{ Json::objectValue };
-            result["Type"] = std::string{ Manifest::InstallerTypeToString(installer.EffectiveInstallerType()) };
-            result["Architecture"] = std::string{ Utility::ToString(installer.Arch) };
+            result["Type"] = std::string{ Manifest::InstallerTypeToString(installer.BaseInstallerType) };
+            result["Architecture"] = Utility::ToLower(Utility::ToString(installer.Arch));
             AddOptionalJsonString(result, "Locale", installer.Locale);
             AddOptionalJsonString(result, "Url", installer.Url);
             AddOptionalJsonString(result, "ProductId", installer.ProductId);
@@ -40,6 +40,20 @@ namespace AppInstaller::CLI::Workflow
             if (!installer.Sha256.empty())
             {
                 result["Sha256"] = Utility::SHA256::ConvertToString(installer.Sha256);
+            }
+
+            if (Manifest::IsArchiveType(installer.BaseInstallerType))
+            {
+                result["NestedInstallerType"] = std::string{ Manifest::InstallerTypeToString(installer.NestedInstallerType) };
+                Json::Value files{ Json::arrayValue };
+                for (const auto& file : installer.NestedInstallerFiles)
+                {
+                    Json::Value item{ Json::objectValue };
+                    item["RelativeFilePath"] = file.RelativeFilePath;
+                    AddOptionalJsonString(item, "PortableCommandAlias", file.PortableCommandAlias);
+                    files.append(std::move(item));
+                }
+                result["NestedInstallerFiles"] = std::move(files);
             }
 
             Json::Value dependencies{ Json::arrayValue };

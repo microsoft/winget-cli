@@ -33,7 +33,11 @@ Use the existing command parser, query workflows, and JSON channel in the report
 
 WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries run without interactive prompts. Users must resolve any required source agreements before running a query or explicitly accept them.
 
+For ZIP packages, `Installer.Type` is `zip`. `NestedInstallerType` identifies the installer inside the archive. Each entry in `NestedInstallerFiles` includes a `RelativeFilePath` and, when defined, a `PortableCommandAlias`.
+
 ## UI/UX Design
+
+In an interactive console that supports color, WinGet pipes the result through `jq -C -b .` if it finds `jq.exe` on `PATH`. Redirected output stays plain JSON. Set `NO_COLOR=1` or use `--disable-interactivity` to skip jq.
 
 For a query with no matching packages, `winget search --id Missing.Package --exact --json` writes the following array and returns the existing no-match exit code.
 
@@ -51,7 +55,7 @@ Scripts and assistive tools can read named properties without inferring column b
 
 ### Security
 
-The output omits authentication arguments and request headers. Treat package metadata as untrusted text.
+The output omits authentication arguments and request headers. Treat package metadata as untrusted text. WinGet passes JSON to jq on standard input and only searches absolute directories on `PATH`. Elevated sessions skip jq.
 
 ### Reliability
 

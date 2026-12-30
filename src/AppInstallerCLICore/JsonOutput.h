@@ -2,11 +2,14 @@
 // Licensed under the MIT License.
 #pragma once
 #include <json/json.h>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace AppInstaller::CLI
 {
+    std::optional<std::string> TryFormatJsonWithJq(std::string_view input);
+
     inline void AddOptionalJsonString(Json::Value& object, const char* key, std::string_view value)
     {
         if (!value.empty())

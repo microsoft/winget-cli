@@ -84,6 +84,8 @@ If a single application is detected, the following data will be displayed.
 | **Download Url** | The Url of the installer. |
 | **SHA256** | The Sha-256 of the installer.  |
 
+Use `winget show Gyan.FFmpeg --json` to see the selected installer. For a ZIP archive, `Installer.Type` is `zip`. `Installer.NestedInstallerType` identifies the installer inside, and `Installer.NestedInstallerFiles` lists its files and any portable command aliases.
+
 ## Related topics
 
 * [Use the winget tool to install and manage applications](index.md)

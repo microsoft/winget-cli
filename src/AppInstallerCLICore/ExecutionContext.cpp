@@ -150,20 +150,21 @@ namespace AppInstaller::CLI::Execution
             Network().SetProxyUri(std::nullopt);
         }
 
-        if (Args.Contains(Args::Type::JsonOutput) && !Args.Contains(Args::Type::Help))
+        const bool jsonOutput = Args.Contains(Args::Type::JsonOutput) && !Args.Contains(Args::Type::Help);
+        if (jsonOutput)
         {
             SetFlags(ContextFlag::DisableInteractivity);
             Reporter.SetJsonOutput(std::cerr);
         }
 
         // Set visual style
-        if (Args.Contains(Args::Type::NoProgress))
-        {
-            Reporter.SetStyle(VisualStyle::Disabled);
-        }
-        else if (Args.Contains(Args::Type::NoVT))
+        if (Args.Contains(Args::Type::NoVT) || (jsonOutput && Args.Contains(Args::Type::DisableInteractivity)))
         {
             Reporter.SetStyle(VisualStyle::NoVT);
+        }
+        else if (Args.Contains(Args::Type::NoProgress))
+        {
+            Reporter.SetStyle(VisualStyle::Disabled);
         }
         else if (Args.Contains(Args::Type::RetroStyle))
         {

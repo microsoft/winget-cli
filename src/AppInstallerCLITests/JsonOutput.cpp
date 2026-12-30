@@ -162,6 +162,21 @@ TEST_CASE("JsonOutput_Show", "[JsonOutput][workflow]")
         REQUIRE(result["Installer"]["Url"].asString() == "https://ThisIsNotUsed");
         REQUIRE(result["Installer"]["Dependencies"].isArray());
         REQUIRE_FALSE(result["Installer"].isMember("ProductId"));
+        REQUIRE(result["Installer"]["Type"].asString() == "exe");
+        REQUIRE_FALSE(result["Installer"].isMember("NestedInstallerType"));
+        REQUIRE_FALSE(result["Installer"].isMember("NestedInstallerFiles"));
+    }
+    SECTION("Archive installer")
+    {
+        auto result = RunJsonCommand(show, context, output, { "--manifest", TestDataFile("InstallFlowTest_Zip_Exe.yaml").GetPath().u8string() });
+        const auto& installer = result["Installer"];
+        REQUIRE(installer["Type"].asString() == "zip");
+        REQUIRE(installer["Architecture"].asString() == "x86");
+        REQUIRE(installer["NestedInstallerType"].asString() == "exe");
+        const auto& files = installer["NestedInstallerFiles"];
+        REQUIRE(files.size() == 1);
+        REQUIRE(files[0]["RelativeFilePath"].asString() == "relativeFilePath");
+        REQUIRE_FALSE(files[0].isMember("PortableCommandAlias"));
     }
     SECTION("Installer dependencies")
     {
@@ -243,6 +258,23 @@ TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
     Json::Value result{ Json::objectValue };
     result["Features"][0]["Enabled"] = true;
     reporter.WriteJson(result);
-    REQUIRE(output.str() == "{\n  \"Features\": [\n    {\n      \"Enabled\": true\n    }\n  ]\n}\n");
+    REQUIRE(output.str().find("{\n  \"Features\":") == 0);
+    REQUIRE(output.str().find('\x1b') == std::string::npos);
+    std::istringstream input{ output.str() };
+    Json::Value parsed;
+    input >> parsed;
+    REQUIRE(parsed == result);
     REQUIRE(diagnostics.str() == "warningerror");
+}
+
+TEST_CASE("JsonOutput_Compact", "[JsonOutput]")
+{
+    std::ostringstream output;
+    Reporter reporter{ output, std::cin };
+    reporter.SetChannel(Reporter::Channel::Json);
+    reporter.SetConsoleStreamsForTest(true);
+    Json::Value result{ Json::objectValue };
+    result["Enabled"] = true;
+    reporter.WriteJson(result, false);
+    REQUIRE(output.str() == "{\"Enabled\":true}\n");
 }

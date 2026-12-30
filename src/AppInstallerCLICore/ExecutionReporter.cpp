@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "ExecutionReporter.h"
+#include "JsonOutput.h"
 #include <AppInstallerErrors.h>
 #include <charconv>
 #include <json/json.h>
@@ -198,20 +199,17 @@ namespace AppInstaller::CLI::Execution
         writer["emitUTF8"] = true;
 
         const auto serialized = ::Json::writeString(writer, value);
-        std::string_view remaining{ serialized };
-        auto output = Json();
-        if (prettyPrint)
+        if (prettyPrint && m_channel == Channel::Json && m_consoleStreams &&
+            m_style != VisualStyle::NoVT && ConsoleModeRestore::Instance().IsVTEnabled())
         {
-            // JsonCpp starts nested objects and arrays on a new line. Literal newlines
-            // only occur outside JSON strings, so joining these lines preserves values.
-            constexpr std::string_view separator = ": \n";
-            for (auto pos = remaining.find(separator); pos != std::string_view::npos; pos = remaining.find(separator))
+            if (auto colored = TryFormatJsonWithJq(serialized))
             {
-                output << remaining.substr(0, pos) << ": ";
-                remaining.remove_prefix(remaining.find_first_not_of(' ', pos + separator.size()));
+                Json() << *colored << std::flush;
+                return;
             }
         }
-        output << remaining << '\n' << std::flush;
+
+        Json() << serialized << '\n' << std::flush;
     }
 
     void Reporter::SetStyle(VisualStyle style)
