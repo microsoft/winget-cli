@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <iomanip>
 #include <istream>
 #include <memory>
 #include <optional>
@@ -65,6 +66,9 @@ namespace AppInstaller::CLI::Execution
         Reporter(std::ostream& outStream, std::istream& inStream);
         Reporter(const Reporter&) = delete;
         Reporter& operator=(const Reporter&) = delete;
+
+        Reporter(Reporter&&) = default;
+        Reporter& operator=(Reporter&&) = default;
 
         // Request that a clone be constructed from the given reporter.
         struct clone_t {};
@@ -138,7 +142,7 @@ namespace AppInstaller::CLI::Execution
         void PromptForEnter(Level level = Level::Info);
 
         // Prompts the user for a path.
-        std::filesystem::path PromptForPath(Resource::LocString message, Level level = Level::Info, std::filesystem::path resultIfDisabled = {});
+        std::filesystem::path PromptForPath(Resource::LocString message, Level level = Level::Info, std::filesystem::path resultIfDisabled = std::filesystem::path::path());
 
         // IProgressSink
         void BeginProgress() override;
@@ -194,7 +198,10 @@ namespace AppInstaller::CLI::Execution
             m_progressSink = sink;
         }
 
-        bool IsLevelEnabled(Level reporterLevel) const;
+        bool IsLevelEnabled(Level reporterLevel)
+        {
+            return WI_AreAllFlagsSet(m_enabledLevels, reporterLevel);
+        }
 
         void SetLevelMask(Level reporterLevel, bool setEnabled = true);
 

@@ -66,8 +66,6 @@ namespace AppInstaller::CLI
             context <<
                 Workflow::CompleteWithSingleSemanticsForValue(valueType);
             break;
-        default:
-            break;
         }
     }
 

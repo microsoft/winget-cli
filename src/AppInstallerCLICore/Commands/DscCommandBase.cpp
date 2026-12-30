@@ -61,8 +61,9 @@ namespace AppInstaller::CLI
             case DscFunctions::Resolve: return "resolve";
             case DscFunctions::Adapter: return "adapter";
             case DscFunctions::Schema: return "schema";
-            default: THROW_HR(E_NOTIMPL);
             }
+
+            THROW_HR(E_NOTIMPL);
         }
 
         std::string GetFunctionArgumentString(DscFunctions function)
@@ -83,9 +84,9 @@ namespace AppInstaller::CLI
             case DscFunctions::Validate:
             case DscFunctions::Resolve:
                 return true;
-            default:
-                return false;
             }
+
+            return false;
         }
 
         bool FunctionIsSetLike(DscFunctions function)
@@ -95,9 +96,9 @@ namespace AppInstaller::CLI
             case DscFunctions::Set:
             case DscFunctions::WhatIf:
                 return true;
-            default:
-                return false;
             }
+
+            return false;
         }
 
         bool FunctionSpecifiesReturn(DscFunctions function)
@@ -108,9 +109,9 @@ namespace AppInstaller::CLI
             case DscFunctions::WhatIf:
             case DscFunctions::Test:
                 return true;
-            default:
-                return false;
             }
+
+            return false;
         }
 
         std::optional<std::string> GetReturnType(DscFunctionModifiers modifiers)

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 #include "pch.h"
+#include "TestCommon.h"
 #include "TestSource.h"
 
 using namespace AppInstaller;
@@ -438,7 +439,7 @@ namespace TestCommon
 
     std::string_view TestSourceFactory::TypeName() const
     {
-        return "*TestSource";
+        return "*TestSource"sv;
     }
 
     std::shared_ptr<ISourceReference> TestSourceFactory::Create(const SourceDetails& details)

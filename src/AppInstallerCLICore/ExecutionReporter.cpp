@@ -599,11 +599,6 @@ namespace AppInstaller::CLI::Execution
         m_out->RestoreDefault();
     }
 
-    bool Reporter::IsLevelEnabled(Level reporterLevel) const
-    {
-        return WI_AreAllFlagsSet(m_enabledLevels, reporterLevel);
-    }
-
     void Reporter::SetLevelMask(Level reporterLevel, bool setEnabled) {
 
         if (setEnabled)

@@ -9,6 +9,7 @@
 #include <winget/AdminSettings.h>
 #include <winget/UserSettings.h>
 #include <winget/NetworkSettings.h>
+#include "Commands/InstallCommand.h"
 #include "COMContext.h"
 #include <AppInstallerFileLogger.h>
 #include <winget/OutputDebugStringLogger.h>

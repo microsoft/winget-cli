@@ -4,7 +4,6 @@
 #include <string>
 #include <string_view>
 #include <map>
-#include <set>
 #include <vector>
 
 namespace AppInstaller::CLI::Execution

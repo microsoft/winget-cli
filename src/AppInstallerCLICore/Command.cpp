@@ -377,7 +377,7 @@ namespace AppInstaller::CLI
         ParseArgumentsStateMachine& operator=(const ParseArgumentsStateMachine&) = delete;
 
         ParseArgumentsStateMachine(ParseArgumentsStateMachine&&) = default;
-        ParseArgumentsStateMachine& operator=(ParseArgumentsStateMachine&&) = delete;
+        ParseArgumentsStateMachine& operator=(ParseArgumentsStateMachine&&) = default;
 
         // Processes the next argument from the invocation.
         // Returns true if there was an argument to process;
@@ -1054,7 +1054,7 @@ namespace AppInstaller::CLI
         if (!Settings::GroupPolicies().IsEnabled(Settings::TogglePolicy::Policy::WinGet))
         {
             AICLI_LOG(CLI, Error, << "WinGet is disabled by group policy");
-            throw Settings::GroupPolicyException(Settings::TogglePolicy::Policy::WinGet);
+            throw Settings::GroupPolicyException::GroupPolicyException(Settings::TogglePolicy::Policy::WinGet);
         }
 
         AICLI_LOG(CLI, Info, << "Executing command: " << Name());
