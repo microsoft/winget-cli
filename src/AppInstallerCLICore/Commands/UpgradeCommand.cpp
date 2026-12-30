@@ -40,7 +40,6 @@ namespace AppInstaller::CLI
     {
         return {
             Argument::ForType(Args::Type::MultiQuery),      // -q
-            Argument::ForType(Args::Type::JsonOutput),      // -j
             Argument::ForType(Args::Type::Manifest),        // -m
             Argument::ForType(Args::Type::Id),
             Argument::ForType(Args::Type::Name),
@@ -75,6 +74,7 @@ namespace AppInstaller::CLI
             Argument{ Args::Type::IncludePinned, Resource::String::IncludePinnedArgumentDescription, ArgumentType::Flag},
             Argument::ForType(Args::Type::UninstallPrevious),
             Argument::ForType(Args::Type::Force),
+            Argument::ForType(Args::Type::JsonOutput),      // -j
             Argument::ForType(Args::Type::Sort),
             Argument::ForType(Args::Type::SortAscending),
             Argument::ForType(Args::Type::SortDescending),
