@@ -10,6 +10,8 @@
 #include <Commands/SourceCommand.h>
 #include <Commands/UpgradeCommand.h>
 #include <Workflows/SourceFlow.h>
+#include <AppInstallerDateTime.h>
+#include <winget/ManifestYamlParser.h>
 #include <json/json.h>
 
 using namespace TestCommon;
@@ -121,6 +123,8 @@ TEST_CASE("JsonOutput_InstalledPackages", "[JsonOutput][workflow]")
         ListCommand list({});
         result = RunJsonCommand(list, context, output, { "--details" });
         REQUIRE(result[0]["InstalledType"].asString() == "Exe");
+        REQUIRE_FALSE(result[0].isMember("LocalId"));
+        REQUIRE_FALSE(result[0].isMember("InstalledArchitecture"));
     }
     SECTION("Available upgrades")
     {
@@ -136,6 +140,43 @@ TEST_CASE("JsonOutput_InstalledPackages", "[JsonOutput][workflow]")
     REQUIRE(result[0]["IsUpdateAvailable"].asBool());
     REQUIRE(result[0]["AvailableVersion"].asString() == "3.0.0.0");
     REQUIRE(result[0]["Source"].asString() == "TestSource");
+}
+
+TEST_CASE("JsonOutput_InstalledArchitectures", "[JsonOutput][workflow]")
+{
+    using namespace AppInstaller::Repository;
+    TestSourceResult installations("Test.Package", [](std::vector<ResultMatch>& matches, std::weak_ptr<const ISource> source)
+    {
+        auto available = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Exe.yaml"));
+        for (const auto& arch : { "X64", "X86" })
+        {
+            auto installed = available;
+            installed.Id = std::string{ "Local." } + arch;
+            TestCompositePackage::MetadataMap metadata{ { PackageVersionMetadata::InstalledArchitecture, arch } };
+            matches.emplace_back(TestCompositePackage::Make(installed, std::move(metadata), std::vector{ available }, source),
+                PackageMatchFilter(PackageMatchField::Id, MatchType::Exact, available.Id));
+        }
+    });
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ installations }));
+    ListCommand list({});
+    const bool details = GENERATE(false, true);
+    auto result = RunJsonCommand(list, context, output, details ? std::vector<std::string>{ "--details" } : std::vector<std::string>{});
+    REQUIRE(result.size() == 2);
+    REQUIRE(result[0]["Id"] == result[1]["Id"]);
+    REQUIRE(result[0]["InstalledVersion"] == result[1]["InstalledVersion"]);
+    REQUIRE(result[0]["InstalledArchitecture"] != result[1]["InstalledArchitecture"]);
+    for (const auto& item : result)
+    {
+        const auto arch = item["InstalledArchitecture"].asString();
+        REQUIRE((arch == "x64" || arch == "x86"));
+        REQUIRE(item.isMember("LocalId") == details);
+        if (details)
+        {
+            REQUIRE(item["LocalId"].asString() == (arch == "x64" ? "Local.X64" : "Local.X86"));
+        }
+    }
 }
 
 TEST_CASE("JsonOutput_RejectUpgradeExecution", "[JsonOutput][command]")
@@ -217,11 +258,17 @@ TEST_CASE("JsonOutput_SourceList", "[JsonOutput][workflow]")
         source.Explicit = true;
         auto trustedSource = source;
         trustedSource.Name = "Trusted source";
+        trustedSource.Data = "Source.Identifier";
+        trustedSource.LastUpdateTime = AppInstaller::Utility::ConvertUnixEpochToSystemClock(1);
         trustedSource.TrustLevel = AppInstaller::Repository::SourceTrustLevel::Trusted | AppInstaller::Repository::SourceTrustLevel::StoreOrigin;
         ctx.Add<Data::SourceList>(std::vector{ source, trustedSource });
     } });
     auto result = RunJsonCommand(list, context, output, {});
     REQUIRE(result.size() == 2);
+    REQUIRE_FALSE(result[0].isMember("Data"));
+    REQUIRE_FALSE(result[0].isMember("Updated"));
+    REQUIRE(result[1]["Data"].asString() == "Source.Identifier");
+    REQUIRE(result[1]["Updated"].asString() == "1970-01-01T00:00:01Z");
     REQUIRE(result[0]["TrustLevel"].isArray());
     REQUIRE(result[0]["TrustLevel"].empty());
     REQUIRE(result[1]["TrustLevel"].size() == 2);

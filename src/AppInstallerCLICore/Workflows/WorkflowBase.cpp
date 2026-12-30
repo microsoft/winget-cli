@@ -402,6 +402,7 @@ namespace AppInstaller::CLI::Workflow
             Utility::LocIndString Name;
             Utility::LocIndString Id;
             Utility::LocIndString InstalledVersion;
+            std::string InstalledArchitecture;
             Utility::LocIndString AvailableVersion;
             Utility::LocIndString Source;
             MatchCriteriaSortKey RelevanceKey;
@@ -445,11 +446,16 @@ namespace AppInstaller::CLI::Workflow
             }
         }
 
-        void AddInstalledPackageDetails(Json::Value& package, const IPackageVersion& installed)
+        void AddInstalledPackageDetails(Json::Value& package, const InstalledPackagesTableLine& line)
         {
+            const auto& installed = *line.InstalledPackageVersion;
             AddOptionalJsonString(package, "Publisher", installed.GetProperty(PackageVersionProperty::Publisher).get());
             AddOptionalJsonString(package, "Channel", installed.GetProperty(PackageVersionProperty::Channel).get());
-            AddOptionalJsonString(package, "LocalId", installed.GetProperty(PackageVersionProperty::Id).get());
+            const auto localId = installed.GetProperty(PackageVersionProperty::Id);
+            if (localId != line.Id)
+            {
+                AddOptionalJsonString(package, "LocalId", localId.get());
+            }
 
             auto addValues = [&](const char* name, PackageVersionMultiProperty property)
             {
@@ -474,7 +480,6 @@ namespace AppInstaller::CLI::Workflow
             };
             addMetadata("InstalledType", PackageVersionMetadata::InstalledType);
             addMetadata("InstalledScope", PackageVersionMetadata::InstalledScope);
-            addMetadata("InstalledArchitecture", PackageVersionMetadata::InstalledArchitecture);
             addMetadata("InstalledLocale", PackageVersionMetadata::InstalledLocale);
             addMetadata("InstalledLocation", PackageVersionMetadata::InstalledLocation);
         }
@@ -1326,7 +1331,16 @@ namespace AppInstaller::CLI::Workflow
                          match.MatchCriteria
                     );
 
-                    auto pinnedState = ConvertToPinTypeEnum(installedVersion->GetMetadata()[PackageVersionMetadata::PinnedState]);
+                    auto metadata = installedVersion->GetMetadata();
+                    if (json)
+                    {
+                        if (auto arch = metadata.find(PackageVersionMetadata::InstalledArchitecture); arch != metadata.end())
+                        {
+                            line.InstalledArchitecture = Utility::ToLower(arch->second);
+                        }
+                    }
+
+                    auto pinnedState = ConvertToPinTypeEnum(metadata[PackageVersionMetadata::PinnedState]);
                     if (updateIsPinned)
                     {
                         linesForPins.push_back(std::move(line));
@@ -1357,6 +1371,7 @@ namespace AppInstaller::CLI::Workflow
                     package["Name"] = line.Name.get();
                     package["InstalledVersion"] = line.InstalledVersion.get();
                     package["IsUpdateAvailable"] = !line.AvailableVersion.empty();
+                    AddOptionalJsonString(package, "InstalledArchitecture", line.InstalledArchitecture);
                     AddOptionalJsonString(package, "AvailableVersion", line.AvailableVersion.get());
                     AddOptionalJsonString(package, "Source", line.Source.get());
                     if (m_onlyShowUpgrades)
@@ -1366,7 +1381,7 @@ namespace AppInstaller::CLI::Workflow
                     }
                     if (context.Args.Contains(Execution::Args::Type::ListDetails))
                     {
-                        AddInstalledPackageDetails(package, *line.InstalledPackageVersion);
+                        AddInstalledPackageDetails(package, line);
                     }
                     result.append(std::move(package));
                 }

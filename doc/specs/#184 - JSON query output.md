@@ -24,12 +24,16 @@ Use the existing command parser, query workflows, and JSON channel in the report
 | Command with `--json`                    | Result                                                                                                                                                                                       |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `search`                                 | An array of packages with `Id`, `Name`, `Version` and, when available, `Source`, `MatchField` and `MatchValue`.                                                                              |
-| `list`                                   | An array with `Id`, `Name`, `InstalledVersion` and `IsUpdateAvailable`. Include `Source` and `AvailableVersion` when known. Use `--details` for local identifiers and installation metadata. |
+| `list`                                   | An array with `Id`, `Name`, `InstalledVersion` and `IsUpdateAvailable`. Use `--details` for installation metadata. `LocalId` appears only when it differs from `Id`.                         |
 | `upgrade` or `list --upgrade-available`  | An array of available upgrades. `RequiresExplicitUpgrade` and `BlockedByPin` distinguish groups that appear in separate tables.                                                              |
 | `show`                                   | A package object with localized details and the selected installer, including its dependencies. `Installer` is null if no installer applies.                                                 |
 | `show --versions` or `search --versions` | An array with `Id`, `Version` and an optional `Channel`.                                                                                                                                     |
 | `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`. `TrustLevel` is an array of flags.                                               |
 | `features`                               | An array with `Name`, `Enabled`, `Property` and `Link`.                                                                                                                                      |
+
+The `list` and `upgrade` commands include `Source`, `AvailableVersion` and `InstalledArchitecture` when known. Architecture names use lowercase, such as `x64` and `arm64`.
+
+For each source, `Data` contains the source's extra data as a string when present. `Updated` gives the last update time in UTC. WinGet omits it for sources that have never updated.
 
 WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries run without interactive prompts. Users must resolve any required source agreements before running a query or explicitly accept them.
 
