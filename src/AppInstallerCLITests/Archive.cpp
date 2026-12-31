@@ -3,6 +3,8 @@
 #include "pch.h"
 #include "TestCommon.h"
 #include "TestHooks.h"
+#include "WorkflowCommon.h"
+#include <Workflows/ArchiveFlow.h>
 #include <winget/Archive.h>
 #include <winget/ManifestCommon.h>
 #include <array>
@@ -95,7 +97,7 @@ namespace
     constexpr std::string_view s_TarFormat = "Archive Format: POSIX ustar format,  Compression: gzip\r\n";
     constexpr std::string_view s_TarFileEntry = "-rw-r--r--  0 0      0           1 Jan 01  1970 nested/setup file.txt\r\n";
 
-    std::array<char, 512> MakeTarHeader()
+    std::array<char, 512> MakeTarHeader(std::string_view name = "nested/setup file.txt")
     {
         using namespace std::string_view_literals;
         std::array<char, 512> header{};
@@ -103,7 +105,7 @@ namespace
         {
             value.copy(header.data() + offset, value.size());
         };
-        put(0, "nested/setup file.txt");
+        put(0, name);
         put(100, "0000644"); // Mode
         put(108, "0000000"); // UID
         put(116, "0000000"); // GID
@@ -120,6 +122,15 @@ namespace
         }
         std::snprintf(header.data() + 148, 7, "%06o", checksum);
         return header;
+    }
+
+    void WriteTarFile(std::ofstream& file, std::string_view name)
+    {
+        const auto header = MakeTarHeader(name);
+        const char padding[512 - 19]{};
+        file.write(header.data(), header.size());
+        file.write("tar installer test\n", 19);
+        file.write(padding, sizeof(padding));
     }
 
     // gzip (mtime=0) of a ustar archive with one file, nested/setup file.txt,
@@ -241,17 +252,15 @@ TEST_CASE("TarListing_EnforcesPureLibLimits", "[archive]")
 TEST_CASE("Extract_TarArchive", "[archive]")
 {
     TempDirectory tempDirectory("TarArchive");
-    const auto destination = tempDirectory.GetPath() / "extracted";
+    std::filesystem::path destination;
     std::filesystem::path archive;
     SECTION("Plain tar")
     {
         archive = tempDirectory.GetPath() / "test.tar";
-        const auto header = MakeTarHeader();
-        const char padding[512 - 19 + 1024]{};
+        const char endOfArchive[1024]{};
         std::ofstream file{ archive, std::ios::binary };
-        file.write(header.data(), header.size());
-        file.write("tar installer test\n", 19);
-        file.write(padding, sizeof(padding));
+        WriteTarFile(file, "nested/setup file.txt");
+        file.write(endOfArchive, sizeof(endOfArchive));
     }
     SECTION("gzip compressed tar with archive extension")
     {
@@ -269,14 +278,81 @@ TEST_CASE("Extract_TarArchive", "[archive]")
     std::string line;
     REQUIRE(static_cast<bool>(std::getline(payload, line)));
     REQUIRE(line == "tar installer test");
+    std::filesystem::path secondDestination;
+    REQUIRE(SUCCEEDED(TryExtractTarArchive(archive, secondDestination)));
+    REQUIRE(secondDestination != destination);
+    REQUIRE(std::filesystem::exists(secondDestination / "nested/setup file.txt"));
+}
+
+TEST_CASE("Extract_TarCleansUpAfterExtractionFailure", "[archive]")
+{
+    TempDirectory tempDirectory("TarExtractionFailure");
+    const auto archive = tempDirectory.GetPath() / "test.tar";
+    {
+        // Both entries pass listing validation, but a regular file cannot be a parent directory.
+        const char endOfArchive[1024]{};
+        std::ofstream file{ archive, std::ios::binary };
+        WriteTarFile(file, "nested");
+        WriteTarFile(file, "nested/setup file.txt");
+        file.write(endOfArchive, sizeof(endOfArchive));
+    }
+
+    std::filesystem::path destination;
     REQUIRE(FAILED(TryExtractTarArchive(archive, destination)));
+    REQUIRE(destination.empty());
+    REQUIRE(std::distance(std::filesystem::directory_iterator(tempDirectory.GetPath()), std::filesystem::directory_iterator{}) == 1);
+}
+
+TEST_CASE("TarArchiveWorkflow_RetryUsesFreshDirectory", "[archive][workflow]")
+{
+    using namespace AppInstaller::CLI;
+    using namespace AppInstaller::Manifest;
+
+    TempDirectory tempDirectory("TarArchiveRetry");
+    const auto archive = tempDirectory.GetPath() / "test.tar.gz";
+    std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+    const auto stale = tempDirectory.GetPath() / "extracted";
+    std::filesystem::create_directories(stale / "nested");
+    std::ofstream{ stale / "nested/setup file.txt" } << "stale";
+
+    std::filesystem::path previousDestination = stale;
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        std::ostringstream output;
+        TestContext context{ output, std::cin };
+        auto previousThreadGlobals = context.SetForCurrentThread();
+        ManifestInstaller installer;
+        installer.BaseInstallerType = InstallerTypeEnum::Tar;
+        installer.NestedInstallerType = InstallerTypeEnum::Exe;
+        installer.NestedInstallerFiles.emplace_back().RelativeFilePath = "nested/setup file.txt";
+        context.Add<Execution::Data::Installer>(std::move(installer));
+        context.Add<Execution::Data::InstallerPath>(archive);
+        context << Workflow::ExtractFilesFromArchive << Workflow::VerifyAndSetNestedInstaller;
+
+        INFO(output.str());
+        REQUIRE_FALSE(context.IsTerminated());
+        const auto& destination = context.Get<Execution::Data::ArchiveExtractionPath>();
+        REQUIRE(destination != previousDestination);
+        const auto& nestedInstaller = context.Get<Execution::Data::InstallerPath>();
+        REQUIRE(nestedInstaller == destination / "nested/setup file.txt");
+        std::ifstream payload{ nestedInstaller };
+        std::string line;
+        REQUIRE(static_cast<bool>(std::getline(payload, line)));
+        REQUIRE(line == "tar installer test");
+        previousDestination = destination;
+    }
+
+    std::ifstream planted{ stale / "nested/setup file.txt" };
+    std::string line;
+    REQUIRE(static_cast<bool>(std::getline(planted, line)));
+    REQUIRE(line == "stale");
 }
 
 TEST_CASE("Extract_TarRejectsNonTarAndListingFailure", "[archive]")
 {
     TempDirectory tempDirectory("BadTarArchive");
     const auto archive = tempDirectory.GetPath() / "test.tar.gz";
-    const auto destination = tempDirectory.GetPath() / "extracted";
+    std::filesystem::path destination;
 
     SECTION("ZIP that tar.exe can read")
     {
@@ -288,7 +364,7 @@ TEST_CASE("Extract_TarRejectsNonTarAndListingFailure", "[archive]")
         std::ofstream{ archive, std::ios::binary }.write(header.data(), header.size());
     }
     REQUIRE(FAILED(TryExtractTarArchive(archive, destination)));
-    REQUIRE_FALSE(std::filesystem::exists(destination));
+    REQUIRE(destination.empty());
 }
 
 TEST_CASE("Extract_TarRejectsUnsupportedCompression", "[archive]")
@@ -296,11 +372,11 @@ TEST_CASE("Extract_TarRejectsUnsupportedCompression", "[archive]")
     using namespace std::string_view_literals;
     TempDirectory tempDirectory("UnsupportedTarCompression");
     const auto archive = tempDirectory.GetPath() / "test.tar.gz";
-    const auto destination = tempDirectory.GetPath() / "extracted";
+    std::filesystem::path destination;
     for (const auto magic : { "BZh9"sv, "\xfd" "7zXZ\0"sv, "\x28\xb5\x2f\xfd"sv, "\x50\x2a\x4d\x18"sv })
     {
         std::ofstream{ archive, std::ios::binary }.write(magic.data(), magic.size());
         REQUIRE(TryExtractTarArchive(archive, destination) == HRESULT_FROM_WIN32(ERROR_UNSUPPORTED_COMPRESSION));
-        REQUIRE_FALSE(std::filesystem::exists(destination));
+        REQUIRE(destination.empty());
     }
 }

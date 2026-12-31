@@ -68,6 +68,16 @@ namespace AppInstaller::CLI::Workflow
                 {
                     const std::filesystem::path fileName = GetFileNameFromURI(installer->Url);
                     // This is only for naming the download; validation does not use the extension.
+                    constexpr std::wstring_view gzipTarExtension = L".tar.gz";
+                    const auto& name = fileName.native();
+                    if (name.size() >= gzipTarExtension.size())
+                    {
+                        const auto suffix = name.substr(name.size() - gzipTarExtension.size());
+                        if (Utility::ToLower(suffix) == gzipTarExtension)
+                        {
+                            return suffix;
+                        }
+                    }
                     return fileName.has_extension() ? fileName.extension().wstring() : L".tar"s;
                 }
             case InstallerTypeEnum::Font:
@@ -105,6 +115,10 @@ namespace AppInstaller::CLI::Workflow
             if (filename.has_stem() && ((filename.wstring().size() + installerExtension.size()) < MAX_PATH))
             {
                 filename = filename.stem();
+                if (Utility::ToLower(installerExtension) == L".tar.gz")
+                {
+                    filename = filename.stem();
+                }
             }
             else
             {

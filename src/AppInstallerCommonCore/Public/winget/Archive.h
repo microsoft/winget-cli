@@ -19,8 +19,9 @@ namespace AppInstaller::Archive
 
     HRESULT TryExtractArchive(const std::filesystem::path& archivePath, const std::filesystem::path& destPath);
 
-    // Validates the tar listing before extracting. The destination must not already exist.
-    HRESULT TryExtractTarArchive(const std::filesystem::path& archivePath, const std::filesystem::path& destPath, IProgressCallback* progress = nullptr);
+    // Validates the tar listing and extracts into a new directory beside the archive.
+    // extractedPath is set on success; partial extraction is removed on failure.
+    HRESULT TryExtractTarArchive(const std::filesystem::path& archivePath, std::filesystem::path& extractedPath, IProgressCallback* progress = nullptr);
 
     bool ScanZipFile(const std::filesystem::path& zipPath);
 }

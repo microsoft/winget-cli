@@ -478,7 +478,7 @@ namespace Microsoft.Management.Deployment
             /// Font type.
             Font,
         },
-        [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, 14)]
+        [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, 31)]
         {
             /// Uncompressed or gzip-compressed tar archive.
             Tar,

@@ -406,14 +406,13 @@ namespace AppInstaller::Archive
         }
     }
 
-    HRESULT TryExtractTarArchive(const std::filesystem::path& archivePath, const std::filesystem::path& destPath, IProgressCallback* progress) try
+    HRESULT TryExtractTarArchive(const std::filesystem::path& archivePath, std::filesystem::path& extractedPath, IProgressCallback* progress) try
     {
         wchar_t systemDirectory[MAX_PATH];
         const auto length = GetSystemDirectoryW(systemDirectory, ARRAYSIZE(systemDirectory));
         RETURN_LAST_ERROR_IF(length == 0);
         RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), length >= ARRAYSIZE(systemDirectory));
         const auto source = std::filesystem::absolute(archivePath);
-        const auto destination = std::filesystem::absolute(destPath);
 
         // Deny writes and replacement to the archive until both invocations finish.
         wil::unique_hfile archive{ CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -425,9 +424,23 @@ namespace AppInstaller::Archive
         TarListing listing{ compression };
         // Override owner names because bsdtar prints them verbatim in verbose mode.
         RETURN_IF_FAILED(RunTar(systemDirectory, L"-tvvv --uid 0 --gid 0 -f " + QuoteTarPath(source), progress, &listing));
+        // Never reuse a previous extraction directory. Only clean up a directory we created.
+        auto destination = source.parent_path() / (L"extracted-" + Utility::CreateNewGuidNameWString());
         RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(destination));
-        return RunTar(systemDirectory, L"-xkf " + QuoteTarPath(source) +
-            L" --no-same-owner --no-same-permissions --no-acls --no-fflags --no-xattrs -C " + QuoteTarPath(destination), progress);
+        auto removePartialExtraction = wil::scope_exit([&]
+        {
+            std::error_code error;
+            std::filesystem::remove_all(destination, error);
+            if (error)
+            {
+                AICLI_LOG(Core, Warning, << "Failed to remove partial tar extraction: " << error.message());
+            }
+        });
+        RETURN_IF_FAILED(RunTar(systemDirectory, L"-xkf " + QuoteTarPath(source) +
+            L" --no-same-owner --no-same-permissions --no-acls --no-fflags --no-xattrs -C " + QuoteTarPath(destination), progress));
+        extractedPath = std::move(destination);
+        removePartialExtraction.release();
+        return S_OK;
     }
     CATCH_RETURN();
 

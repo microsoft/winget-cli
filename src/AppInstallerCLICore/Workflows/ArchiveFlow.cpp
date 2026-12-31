@@ -51,12 +51,12 @@ namespace AppInstaller::CLI::Workflow
     void ExtractFilesFromArchive(Execution::Context& context)
     {
         const auto& installerPath = context.Get<Execution::Data::InstallerPath>();
-        std::filesystem::path destinationFolder = installerPath.parent_path() / s_Extracted;
-        AICLI_LOG(CLI, Info, << "Extracting archive to: " << destinationFolder);
+        const bool isTar = context.Get<Execution::Data::Installer>()->BaseInstallerType == InstallerTypeEnum::Tar;
+        std::filesystem::path destinationFolder;
         context.Reporter.Info() << Resource::String::ExtractingArchive << std::endl;
 
         HRESULT result = S_OK;
-        if (context.Get<Execution::Data::Installer>()->BaseInstallerType == InstallerTypeEnum::Tar)
+        if (isTar)
         {
             result = context.Reporter.ExecuteWithProgress([&](IProgressCallback& progress)
             {
@@ -65,6 +65,8 @@ namespace AppInstaller::CLI::Workflow
         }
         else
         {
+            destinationFolder = installerPath.parent_path() / s_Extracted;
+            AICLI_LOG(CLI, Info, << "Extracting archive to: " << destinationFolder);
             std::filesystem::create_directory(destinationFolder);
             if (Settings::User().Get<Settings::Setting::ArchiveExtractionMethod>() == Archive::ExtractionMethod::Tar)
             {
@@ -85,7 +87,11 @@ namespace AppInstaller::CLI::Workflow
                 Resource::String::ArchiveTarCompressionNotSupported : Resource::String::ExtractArchiveFailed) << std::endl;
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_EXTRACT_ARCHIVE_FAILED);
         }
-        AICLI_LOG(CLI, Info, << "Successfully extracted archive");
+        AICLI_LOG(CLI, Info, << "Successfully extracted archive to: " << destinationFolder);
+        if (isTar)
+        {
+            context.Add<Execution::Data::ArchiveExtractionPath>(std::move(destinationFolder));
+        }
         context.Reporter.Info() << Resource::String::ExtractArchiveSucceeded << std::endl;
     }
 
@@ -99,7 +105,8 @@ namespace AppInstaller::CLI::Workflow
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_INVALID_MANIFEST);
         }
 
-        std::filesystem::path targetInstallerPath = context.Get<Execution::Data::InstallerPath>().parent_path() / s_Extracted;
+        std::filesystem::path targetInstallerPath = installer.BaseInstallerType == InstallerTypeEnum::Tar ?
+            context.Get<Execution::Data::ArchiveExtractionPath>() : context.Get<Execution::Data::InstallerPath>().parent_path() / s_Extracted;
 
         for (const auto& nestedInstallerFile : installer.NestedInstallerFiles)
         {
