@@ -480,7 +480,7 @@ namespace Microsoft.Management.Deployment
         },
         [contract(Microsoft.Management.Deployment.WindowsPackageManagerContract, 14)]
         {
-            /// Tar type (includes .tar.gz, .tgz, .tar.bz2, .tar.xz, and bare .tar).
+            /// Uncompressed or gzip-compressed tar archive.
             Tar,
         },
     };

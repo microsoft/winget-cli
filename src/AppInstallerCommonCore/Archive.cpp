@@ -115,9 +115,79 @@ namespace AppInstaller::Archive
             }
         }
 
+        bool HasUnsupportedCompression(std::string_view bytes)
+        {
+            // Recognize these before invoking tar.exe: older bundled versions may report
+            // only a filter initialization failure (or try to launch an external decoder).
+            return bytes.substr(0, 3) == "BZh"sv || bytes.substr(0, 6) == "\xfd" "7zXZ\0"sv ||
+                bytes.substr(0, 4) == "\x28\xb5\x2f\xfd"sv || bytes.substr(0, 4) == "\x04\x22\x4d\x18"sv ||
+                (bytes.size() >= 4 && (static_cast<unsigned char>(bytes[0]) & 0xf0) == 0x50 &&
+                    bytes.substr(1, 3) == "\x2a\x4d\x18"sv);
+        }
+
+        bool HasTarHeader(std::string_view bytes)
+        {
+            // Check a single tar header before letting tar.exe bid on formats or filters.
+            // In particular, gzip must contain tar directly, not another compression layer.
+            constexpr size_t headerSize = 512;
+            constexpr size_t checksumOffset = 148;
+            constexpr size_t checksumLength = 8;
+            if (bytes.size() != headerSize || bytes.front() == '\0')
+            {
+                return false;
+            }
+            auto field = bytes.substr(checksumOffset, checksumLength);
+            const auto start = field.find_first_not_of(' ');
+            if (start == field.npos)
+            {
+                return false;
+            }
+            field.remove_prefix(start);
+            unsigned int expected = 0;
+            const auto [end, error] = std::from_chars(field.data(), field.data() + field.size(), expected, 8);
+            if (error != std::errc{} || !std::all_of(end, field.data() + field.size(), [](char c) { return c == ' ' || c == '\0'; }))
+            {
+                return false;
+            }
+            unsigned int actual = 0;
+            for (size_t i = 0; i < bytes.size(); ++i)
+            {
+                actual += (i >= checksumOffset && i < checksumOffset + checksumLength) ? ' ' : static_cast<unsigned char>(bytes[i]);
+            }
+            return actual == expected;
+        }
+
+        HRESULT CheckTarHeader(const std::filesystem::path& source, std::string_view& compression)
+        {
+            char header[512];
+            std::ifstream stream{ source, std::ios::binary };
+            stream.read(header, sizeof(header));
+            std::string_view bytes{ header, static_cast<size_t>(stream.gcount()) };
+            compression = "none"sv;
+            if (bytes.substr(0, 2) == "\x1f\x8b"sv)
+            {
+                gzFile gzip = gzopen_w(source.c_str(), "rb");
+                RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), !gzip);
+                const auto closeGzip = wil::scope_exit([&] { gzclose(gzip); });
+                const int read = gzread(gzip, header, sizeof(header));
+                RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), read < 0);
+                bytes = { header, static_cast<size_t>(read) };
+                compression = "gzip"sv;
+            }
+            if (!HasTarHeader(bytes))
+            {
+                RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_UNSUPPORTED_COMPRESSION),
+                    HasUnsupportedCompression(bytes) || (compression == "gzip" && bytes.substr(0, 2) == "\x1f\x8b"sv));
+                return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+            }
+            return S_OK;
+        }
+
         class TarListing
         {
         public:
+            explicit TarListing(std::string_view compression) : m_compression(compression) {}
+
             bool Read(std::string_view output)
             {
                 while (!output.empty())
@@ -173,8 +243,7 @@ namespace AppInstaller::Archive
                     const auto compression = line.substr(separator + compressionPrefix.size());
                     m_hasTarFormat = (format == "POSIX ustar format" || format == "GNU tar format" ||
                         format == "POSIX pax interchange format" || format == "POSIX pax interchange format (Sun variant)" ||
-                        format == "tar (non-POSIX)") && (compression == "none" || compression == "gzip" ||
-                        compression == "bzip2" || compression == "xz" || compression == "zstd" || compression == "lz4");
+                        format == "tar (non-POSIX)") && compression == m_compression;
                     return m_hasTarFormat;
                 }
 
@@ -245,6 +314,7 @@ namespace AppInstaller::Archive
                 return !token.empty() && token.find_first_not_of("0123456789") == token.npos;
             }
 
+            std::string_view m_compression;
             std::string m_line;
             uint64_t m_entryCount = 0;
             uint64_t m_totalSize = 0;
@@ -350,7 +420,9 @@ namespace AppInstaller::Archive
             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) };
         RETURN_LAST_ERROR_IF(!archive);
 
-        TarListing listing;
+        std::string_view compression;
+        RETURN_IF_FAILED(CheckTarHeader(source, compression));
+        TarListing listing{ compression };
         // Override owner names because bsdtar prints them verbatim in verbose mode.
         RETURN_IF_FAILED(RunTar(systemDirectory, L"-tvvv --uid 0 --gid 0 -f " + QuoteTarPath(source), progress, &listing));
         RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(destination));
@@ -362,7 +434,7 @@ namespace AppInstaller::Archive
 #ifndef AICLI_DISABLE_TEST_HOOKS
     bool TestHook_ValidateTarListing(std::string_view listing)
     {
-        TarListing parser;
+        TarListing parser{ "gzip" };
         return parser.Read(listing) && parser.Complete();
     }
 

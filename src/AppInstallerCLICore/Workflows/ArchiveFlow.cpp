@@ -81,7 +81,8 @@ namespace AppInstaller::CLI::Workflow
         if (FAILED(result))
         {
             AICLI_LOG(CLI, Error, << "Failed to validate or extract archive with code " << result);
-            context.Reporter.Error() << Resource::String::ExtractArchiveFailed << std::endl;
+            context.Reporter.Error() << (result == HRESULT_FROM_WIN32(ERROR_UNSUPPORTED_COMPRESSION) ?
+                Resource::String::ArchiveTarCompressionNotSupported : Resource::String::ExtractArchiveFailed) << std::endl;
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_EXTRACT_ARCHIVE_FAILED);
         }
         AICLI_LOG(CLI, Info, << "Successfully extracted archive");

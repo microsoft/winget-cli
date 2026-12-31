@@ -67,7 +67,7 @@ namespace Microsoft.WinGet.Client.PSObjects
         Portable,
 
         /// <summary>
-        /// Tar archive, including compressed tar archives.
+        /// Uncompressed or gzip-compressed tar archive.
         /// </summary>
         Tar,
     }

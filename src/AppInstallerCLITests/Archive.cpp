@@ -5,6 +5,8 @@
 #include "TestHooks.h"
 #include <winget/Archive.h>
 #include <winget/ManifestCommon.h>
+#include <array>
+#include <cstdio>
 
 // Defined in PureLib, which is compiled into AppInstallerCommonCore.
 int pure_zip(const uint8_t* buffer, const uint64_t size, const uint64_t flags);
@@ -93,6 +95,33 @@ namespace
     constexpr std::string_view s_TarFormat = "Archive Format: POSIX ustar format,  Compression: gzip\r\n";
     constexpr std::string_view s_TarFileEntry = "-rw-r--r--  0 0      0           1 Jan 01  1970 nested/setup file.txt\r\n";
 
+    std::array<char, 512> MakeTarHeader()
+    {
+        using namespace std::string_view_literals;
+        std::array<char, 512> header{};
+        auto put = [&](size_t offset, std::string_view value)
+        {
+            value.copy(header.data() + offset, value.size());
+        };
+        put(0, "nested/setup file.txt");
+        put(100, "0000644"); // Mode
+        put(108, "0000000"); // UID
+        put(116, "0000000"); // GID
+        put(124, "00000000023"); // Size (19 bytes)
+        put(136, "00000000000"); // Timestamp
+        put(148, "        "); // Checksum is calculated with this field set to spaces.
+        put(156, "0"); // Regular file
+        put(257, "ustar\0"sv);
+        put(263, "00");
+        unsigned int checksum = 0;
+        for (unsigned char c : header)
+        {
+            checksum += c;
+        }
+        std::snprintf(header.data() + 148, 7, "%06o", checksum);
+        return header;
+    }
+
     // gzip (mtime=0) of a ustar archive with one file, nested/setup file.txt,
     // containing "tar installer test\n". Kept inline so the contents are reproducible.
     constexpr unsigned char s_TarGzip[] = {
@@ -164,7 +193,7 @@ TEST_CASE("TarInstallerType_NoAliases", "[archive]")
     }
 }
 
-TEST_CASE("TarListing_RejectsUnsafeOrUnparseableEntries", "[archive]")
+TEST_CASE("TarListing_RejectsUnsafeOrInvalidEntries", "[archive]")
 {
     const std::string prefix{ "-rw-r--r--  0 0      0           1 Jan 01  1970 " };
     const std::string footer{ s_TarFormat };
@@ -209,12 +238,31 @@ TEST_CASE("TarListing_EnforcesPureLibLimits", "[archive]")
     REQUIRE_FALSE(TestHook_ValidateTarListing(entries + footer));
 }
 
-TEST_CASE("Extract_TarGzipArchive", "[archive]")
+TEST_CASE("Extract_TarArchive", "[archive]")
 {
     TempDirectory tempDirectory("TarArchive");
-    const auto archive = tempDirectory.GetPath() / "test.tar.gz";
     const auto destination = tempDirectory.GetPath() / "extracted";
-    std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+    std::filesystem::path archive;
+    SECTION("Plain tar")
+    {
+        archive = tempDirectory.GetPath() / "test.tar";
+        const auto header = MakeTarHeader();
+        const char padding[512 - 19 + 1024]{};
+        std::ofstream file{ archive, std::ios::binary };
+        file.write(header.data(), header.size());
+        file.write("tar installer test\n", 19);
+        file.write(padding, sizeof(padding));
+    }
+    SECTION("gzip compressed tar with archive extension")
+    {
+        archive = tempDirectory.GetPath() / "test.tar.gz";
+        std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+    }
+    SECTION("gzip compressed tar with short extension")
+    {
+        archive = tempDirectory.GetPath() / "test.tgz";
+        std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+    }
 
     REQUIRE(SUCCEEDED(TryExtractTarArchive(archive, destination)));
     std::ifstream payload{ destination / "nested/setup file.txt" };
@@ -234,10 +282,25 @@ TEST_CASE("Extract_TarRejectsNonTarAndListingFailure", "[archive]")
     {
         std::filesystem::copy_file(TestDataFile{ s_ZipFile }.GetPath(), archive);
     }
-    SECTION("Unreadable archive")
+    SECTION("Truncated payload after a valid tar header causes tar.exe to fail")
     {
-        std::ofstream{ archive } << "not an archive";
+        const auto header = MakeTarHeader();
+        std::ofstream{ archive, std::ios::binary }.write(header.data(), header.size());
     }
     REQUIRE(FAILED(TryExtractTarArchive(archive, destination)));
     REQUIRE_FALSE(std::filesystem::exists(destination));
+}
+
+TEST_CASE("Extract_TarRejectsUnsupportedCompression", "[archive]")
+{
+    using namespace std::string_view_literals;
+    TempDirectory tempDirectory("UnsupportedTarCompression");
+    const auto archive = tempDirectory.GetPath() / "test.tar.gz";
+    const auto destination = tempDirectory.GetPath() / "extracted";
+    for (const auto magic : { "BZh9"sv, "\xfd" "7zXZ\0"sv, "\x28\xb5\x2f\xfd"sv, "\x50\x2a\x4d\x18"sv })
+    {
+        std::ofstream{ archive, std::ios::binary }.write(magic.data(), magic.size());
+        REQUIRE(TryExtractTarArchive(archive, destination) == HRESULT_FROM_WIN32(ERROR_UNSUPPORTED_COMPRESSION));
+        REQUIRE_FALSE(std::filesystem::exists(destination));
+    }
 }
