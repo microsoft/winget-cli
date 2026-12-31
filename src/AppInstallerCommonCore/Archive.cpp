@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "Public/winget/Archive.h"
 #include "Public/AppInstallerProgress.h"
+#include <AppInstallerLogging.h>
 #include <AppInstallerStrings.h>
 #include <charconv>
 #include <cstddef>
