@@ -210,7 +210,7 @@ namespace AppInstaller::CLI::Workflow
                 item["Priority"] = source.Priority;
                 result.append(std::move(item));
             }
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("sources", std::move(result));
             return;
         }
 

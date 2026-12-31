@@ -113,7 +113,7 @@ namespace AppInstaller::CLI::Execution
         if (jsonOutput)
         {
             SetFlags(ContextFlag::DisableInteractivity);
-            Reporter.SetJsonOutput();
+            Reporter.SetJsonOutput(Args);
         }
 
         // Override the language used for winget's own output.

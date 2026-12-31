@@ -37,7 +37,14 @@ namespace AppInstaller::CLI
         if (context.Args.Contains(Execution::Args::Type::JsonOutput))
         {
             Json::Value result{ Json::arrayValue };
-#ifndef WINGET_DISABLE_EXPERIMENTAL_FEATURES
+#ifdef WINGET_DISABLE_EXPERIMENTAL_FEATURES
+            context.Reporter.ReportWarning(Resource::String::FeaturesMessageDisabledByBuild);
+#else
+            if (!GroupPolicies().IsEnabled(TogglePolicy::Policy::ExperimentalFeatures) ||
+                !GroupPolicies().IsEnabled(TogglePolicy::Policy::Settings))
+            {
+                context.Reporter.ReportWarning(Resource::String::FeaturesMessageDisabledByPolicy);
+            }
             for (const auto& feature : ExperimentalFeature::GetAllFeatures())
             {
                 Json::Value item{ Json::objectValue };
@@ -48,7 +55,7 @@ namespace AppInstaller::CLI
                 result.append(std::move(item));
             }
 #endif
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("features", std::move(result));
             return;
         }
 

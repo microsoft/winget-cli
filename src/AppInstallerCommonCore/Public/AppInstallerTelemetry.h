@@ -72,6 +72,8 @@ namespace AppInstaller::Logging
 
         // LogCommand
         std::string Command;
+        std::string OutputFormat;
+        std::string OutputSchemaVersion;
 
         // LogCommandSuccess
         bool CommandSuccess = false;
@@ -193,7 +195,7 @@ namespace AppInstaller::Logging
         void LogStartup(bool isCOMCall = false, bool logCommandLine = true) const noexcept;
 
         // Logs the invoked command.
-        void LogCommand(std::string_view commandName) const noexcept;
+        void LogCommand(std::string_view commandName, std::string_view outputSchemaVersion = {}) const noexcept;
 
         // Logs the invoked command success.
         void LogCommandSuccess(std::string_view commandName) const noexcept;

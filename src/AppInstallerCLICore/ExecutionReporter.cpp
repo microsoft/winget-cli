@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "ExecutionReporter.h"
 #include "JsonOutput.h"
+#include "ExecutionArgs.h"
 #include <AppInstallerErrors.h>
 #include <AppInstallerStrings.h>
 #include <charconv>
@@ -150,6 +151,10 @@ namespace AppInstaller::CLI::Execution
         // OutputStream holds a reference to its BaseStream across subsequent warnings.
         std::deque<Warning> Warnings;
         Message Error;
+        ::Json::Value Arguments;
+        ::Json::Value Result;
+        bool Compact = false;
+        bool Truncated = false;
     };
 
     void Reporter::ReportSourceWarning(Resource::StringId id, std::string_view source)
@@ -218,12 +223,14 @@ namespace AppInstaller::CLI::Execution
         }
     }
 
-    void Reporter::SetJsonOutput()
+    void Reporter::SetJsonOutput(const Args& args)
     {
         if (!m_diagnostics)
         {
             SetChannel(Channel::Json);
             m_diagnostics = std::make_shared<JsonDiagnostics>();
+            m_diagnostics->Arguments = GetJsonArguments(args);
+            m_diagnostics->Compact = args.Contains(Args::Type::JsonCompact);
         }
     }
 
@@ -240,39 +247,70 @@ namespace AppInstaller::CLI::Execution
         }
     }
 
-    void Reporter::WriteJsonDiagnostics(std::ostream& out, HRESULT result) const
+    void Reporter::SetJsonResult(const char* key, ::Json::Value value)
+    {
+        m_diagnostics->Result[key] = std::move(value);
+    }
+
+    void Reporter::ReportSearchTruncation()
+    {
+        if (m_diagnostics && !m_diagnostics->Truncated)
+        {
+            m_diagnostics->Truncated = true;
+            ReportWarning(Resource::String::SearchTruncated);
+        }
+    }
+
+    void Reporter::CompleteJsonOutput(std::string_view command, HRESULT result)
     {
         if (!m_diagnostics)
         {
             return;
         }
 
-        ::Json::Value diagnostics{ ::Json::objectValue };
+        if (command.substr(0, 5) == "root:")
+        {
+            command.remove_prefix(5);
+        }
+        std::string name{ command };
+        std::replace(name.begin(), name.end(), ':', ' ');
+
+        ::Json::Value document{ ::Json::objectValue };
+        document["$schema"] = "urn:winget:cli-output:" + std::string{ JsonSchemaVersion };
+        document["schemaVersion"] = std::string{ JsonSchemaVersion };
+        document["command"] = name;
+        document["arguments"] = std::move(m_diagnostics->Arguments);
+        auto& data = document["result"];
+        data = std::move(m_diagnostics->Result);
+        if (data.isMember("packages") || m_diagnostics->Truncated)
+        {
+            data["truncated"] = m_diagnostics->Truncated;
+        }
+
+        auto& warnings = document["warnings"];
+        warnings = ::Json::arrayValue;
         for (const auto& warning : m_diagnostics->Warnings)
         {
             auto message = Utility::Trim(warning.Text.str());
             if (!message.empty())
             {
                 ::Json::Value item{ ::Json::objectValue };
-                item["Message"] = std::move(message);
-                AddOptionalJsonString(item, "Code", warning.Code);
-                AddOptionalJsonString(item, "Source", warning.Source);
-                diagnostics["Warnings"].append(std::move(item));
+                item["message"] = std::move(message);
+                item["code"] = warning.Code.empty() ? "Warning" : warning.Code;
+                AddOptionalJsonString(item, "source", warning.Source);
+                warnings.append(std::move(item));
             }
         }
 
-        auto message = Utility::Trim(m_diagnostics->Error.Text.str());
-        if (FAILED(result) || !message.empty())
+        auto& error = document["error"];
+        if (FAILED(result))
         {
-            auto& error = diagnostics["Error"];
-            error["HResult"] = static_cast<::Json::Int>(result);
-            error["Message"] = message.empty() ? GetUserPresentableMessage(result) : std::move(message);
+            auto message = Utility::Trim(m_diagnostics->Error.Text.str());
+            error["hresult"] = static_cast<::Json::Int>(result);
+            error["message"] = message.empty() ? GetUserPresentableMessage(result) : std::move(message);
         }
 
-        if (!diagnostics.empty())
-        {
-            out << SerializeJson(diagnostics, true) << std::endl;
-        }
+        WriteJson(document, !m_diagnostics->Compact);
     }
 
     void Reporter::WriteJson(const ::Json::Value& value, bool prettyPrint)

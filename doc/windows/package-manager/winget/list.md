@@ -48,6 +48,7 @@ The options allow you to customize the list experience to meet your needs.
 | **--header** | Optional Windows-Package-Manager REST source HTTP header. |
 | **--accept-source-agreements** | Accept all source agreements during source operations. |
 | **-j, --json** | List installed packages in JSON format. |
+| **--compact** | Write JSON on one line. Requires **--json**. |
 | **--upgrade-available** | Lists only packages which have an upgrade available. |
 | **-u,--unknown,--include-unknown** | List packages even if their current version cannot be determined. Can only be used with the --upgrade-available argument. |
 | **--ignore-unknown** | Suppress the summary about skipped packages with unknown versions. Requires `--upgrade-available` and cannot be combined with `--include-unknown`. |
@@ -63,7 +64,7 @@ The options allow you to customize the list experience to meet your needs.
 
 ### JSON output
 
-Run `winget list --json` to see the last recorded installation source in `InstalledSource` and the selected upgrade source in `UpgradeSource`. WinGet omits unknown sources. Each entry in `AvailablePackages` groups the versions and channels of a matching package by source. Use `AvailableVersion` for the selected upgrade.
+Run `winget list --json` to read `result.packages`. Each item includes `InstalledSource` when WinGet knows the installation source. `AvailablePackages` groups matching packages and their versions by source. The selected upgrade has an `UpgradeId`, an `AvailableVersion` and, when known, an `UpgradeSource`.
 
 ### Example queries
 

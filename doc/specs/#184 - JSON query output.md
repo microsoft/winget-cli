@@ -11,7 +11,7 @@ For [#184](https://github.com/microsoft/winget-cli/issues/184)
 
 ## Abstract
 
-Add `--json` (short form `-j`) to six query commands. Each command writes one JSON value to standard output with two-space indentation. WinGet writes warnings and errors as a separate JSON object to standard error. WinGet omits empty optional strings.
+Use `-j` or `--json` to get one JSON document on standard output, including any warnings or error. Add `--compact` for single-line output. The default uses two-space indentation.
 
 ## Inspiration
 
@@ -21,23 +21,25 @@ Scripts that read console tables can lose package identifiers when the terminal 
 
 Use the existing command parser, query workflows, and JSON channel in the reporter. Build the result from package data before applying table formatting. Keep the existing filters, sorting, version selection and exit codes.
 
-| Command with `--json`                    | Result                                                                                                                                                                                       |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search`                                 | An array of packages with `Id`, `Name`, `Version` and, when available, `Source`, `MatchField` and `MatchValue`.                                                                              |
-| `list`                                   | An array with `Id`, `Name`, `InstalledVersion` and `IsUpdateAvailable`. Use `--details` for installation metadata. `LocalId` appears only when it differs from `Id`.                         |
-| `upgrade` or `list --upgrade-available`  | An array of available upgrades. `RequiresExplicitUpgrade` and `BlockedByPin` distinguish groups that appear in separate tables.                                                              |
-| `show`                                   | A package object with localized details and the selected installer, including its dependencies. `Installer` is null if no installer applies.                                                 |
-| `show --versions` or `search --versions` | An array with `Id`, `Version` and an optional `Channel`.                                                                                                                                     |
-| `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`. `TrustLevel` is an array of flags.                                               |
-| `features`                               | An array with `Name`, `Enabled`, `Property` and `Link`.                                                                                                                                      |
+The [1.31 schema](../../schemas/JSON/cli-output/1.31/schema.json) defines the document. `command` uses the full command name, such as `source list`. Each key in `arguments` is a supplied option's long name without dashes. Values are arrays of strings in input order. Flags have empty arrays. A positional search term appears under `query`.
 
-For `list` and `upgrade`, `InstalledSource` names the last recorded installation source when known. `UpgradeSource` identifies the source of the selected `AvailableVersion`. WinGet includes `InstalledArchitecture` when known, using lowercase names such as `x64` and `arm64`.
+| Command | Result field | Contents |
+| --- | --- | --- |
+| `search` | `result.packages` | Matches with `Id`, `Name`, `Version` and optional `Source`, `MatchField` and `MatchValue`. |
+| `list` | `result.packages` | Installed versions and update availability. Use `--details` for installation metadata, including `LocalId` when it differs from `Id`. |
+| `upgrade` or `list --upgrade-available` | `result.packages` | Upgrade candidates. A package can have both `RequiresExplicitUpgrade` and `BlockedByPin` set. |
+| `show` | `result.package` | Localized details, the effective `PackageLocale` and the selected installer, including its declared scope when known. `Installer` is null if no installer applies. |
+| `show --versions` or `search --versions` | `result.versions` | Versions with `Id`, `Version` and an optional `Channel`. |
+| `source list` | `result.sources` | Sources with their configuration, priority and trust flags. |
+| `features` | `result.features` | Experimental features and their enabled state. |
 
-Each installed item has an `AvailablePackages` array. Each match includes its `Id`, its `Source` when known and a `Versions` array. Each version has a `Version` and an optional `Channel`. This list can include versions that the current channel or pin rules exclude from an upgrade.
+For `list` and `upgrade`, `InstalledSource` names the last recorded installation source when known. Use `UpgradeId`, `UpgradeSource`, `AvailableVersion` and the optional `UpgradeChannel` to identify the selected upgrade. Its ID can differ from the installed package's ID. WinGet includes `InstalledArchitecture` when known, using lowercase names such as `x64` and `arm64`.
+
+Each installed item has an `AvailablePackages` array. Each match includes its `Id`, source information when known and a `Versions` array. If the source cannot supply the version history, `Versions` is null and WinGet reports `JsonVersionHistoryUnavailable`. Each version has a `Version` and an optional `Channel`. This list can include versions that the current channel or pin rules exclude from an upgrade.
 
 For each source, `Data` contains the source's extra data as a string when present. `Updated` gives the last update time in UTC. WinGet omits it for sources that have never updated.
 
-WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries run without interactive prompts. Users must resolve any required source agreements before running a query or explicitly accept them.
+WinGet rejects `--json` on upgrade operations that would install packages. Help remains text. JSON queries use silent authentication and reject authentication modes that allow prompts. Users must resolve any required source agreements before running a query or explicitly accept them.
 
 For ZIP packages, `Installer.Type` is `zip`. `NestedInstallerType` identifies the installer inside the archive. Each entry in `NestedInstallerFiles` includes a `RelativeFilePath` and, when defined, a `PortableCommandAlias`.
 
@@ -45,13 +47,28 @@ For ZIP packages, `Installer.Type` is `zip`. `NestedInstallerType` identifies th
 
 In an interactive console that supports color, WinGet pipes the result through `jq -C -b .` if it finds `jq.exe` on `PATH`. Redirected output stays plain JSON. Set `NO_COLOR=1` or use `--disable-interactivity` to skip jq.
 
-For a query with no matching packages, `winget search --id Missing.Package --exact --json` writes the following array and returns the existing no-match exit code.
+For example, `winget search -n 1 -j` can return this document.
 
 ```json
-[]
+{
+  "$schema": "urn:winget:cli-output:1.31",
+  "schemaVersion": "1.31",
+  "command": "search",
+  "arguments": { "count": ["1"], "json": [] },
+  "result": {
+    "packages": [
+      { "Id": "0-don.clippy", "Name": "Clippy", "Source": "winget", "Version": "1.7.20" }
+    ],
+    "truncated": true
+  },
+  "warnings": [
+    { "code": "SearchTruncated", "message": "additional entries truncated due to result limit" }
+  ],
+  "error": null
+}
 ```
 
-To select installed package IDs in PowerShell, run `(winget list --json | ConvertFrom-Json).Id`.
+To select installed package IDs in PowerShell, run `(winget list --json | ConvertFrom-Json).result.packages.Id`.
 
 ## Capabilities
 
@@ -61,16 +78,13 @@ Scripts and assistive tools can read named properties without inferring column b
 
 ### Security
 
-The output omits authentication arguments and request headers. Treat package metadata as untrusted text. WinGet passes JSON to jq on standard input and only searches absolute directories on `PATH`. Elevated sessions skip jq.
+WinGet replaces header, proxy, account and local manifest values in `arguments` with `<redacted>`. The command event and summary record the output format and schema version. These new telemetry fields contain no arguments or results. Treat package metadata as untrusted text. WinGet passes JSON to jq on standard input and only searches absolute directories on `PATH`. Elevated sessions skip jq.
 
 ### Reliability
 
-Read standard output and standard error separately. A clean query leaves standard error empty. Otherwise, standard error contains one JSON object with one or both of these properties.
+On success, `error` is null. On failure it contains a signed 32-bit integer `hresult` and a localized `message`. The process returns the original exit code. A failed `show` lookup has a null `result`. A search with no matches returns an empty array in `result.packages` and a nonzero exit code.
 
-- `Warnings` lists messages in order. Each entry has a localized `Message` and, when available, a resource identifier in `Code` and the affected `Source`.
-- `Error` contains a localized `Message` and the signed 32-bit `HResult` for the invocation.
-
-Check the process exit code even when standard output contains a result. A search with no matches writes `[]` and reports the failure on standard error. A failed package lookup with `show` leaves standard output empty.
+Each warning has a `code`, a localized `message` and an optional `source`. The `--nowarn` flag clears the warnings array. You can still check `result.truncated` to see whether a result limit excluded matches.
 
 ### Compatibility
 
@@ -82,7 +96,7 @@ The reporter writes the complete result once. Memory use grows with the number o
 
 ## Potential Issues
 
-A search across several sources can succeed with partial results. A caller that discards standard error can miss the warning.
+A search across several sources can succeed with partial results. Check `warnings` for source failures.
 
 ## Future considerations
 

@@ -16,7 +16,7 @@ You can find the latest up to date information on the [experimental features](..
 
 ## Usage
 
-Use `winget features --json` or `winget features -j` to list experimental features in JSON format.
+Use `winget features -j` or `winget features --json` to read `result.features`. Add `--compact` for single-line JSON.
 
 ![features command](images/features.png)
 

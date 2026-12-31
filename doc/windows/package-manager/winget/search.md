@@ -50,6 +50,7 @@ Search strings can be filtered with the following options.
 | **--header** | Optional Windows-Package-Manager REST source HTTP header. |
 | **--accept-source-agreements** | Accept all source agreements during source operations. |
 | **-j, --json** | Show search results in JSON format. |
+| **--compact** | Write JSON on one line. Requires **--json**. |
 | **--versions** | Show available versions of the package. |
 | **--sort** | Sort package results by a field; repeat to add tie-breakers. |
 | **--ascending, --asc** | Sort package results in ascending order. |
@@ -78,7 +79,7 @@ The search commands supports a number of options or filters to help limit the re
 
 ## JSON output
 
-Run `winget search --tag git --count 1 -j` to get a JSON array on standard output. If the limit cuts off results, WinGet writes a separate JSON object to standard error with `SearchTruncated` in `Warnings[0].Code`.
+Run `winget search -n 1 -j` to get one match in `result.packages`. The document records `count` and `json` in `arguments`. If the limit excludes matches, `result.truncated` is true and `warnings` includes the code `SearchTruncated`. Use `--versions` to read `result.versions` for a single package.
 
 A failed query reports `Error.HResult` and `Error.Message` on standard error. Check the exit code even if the result is an empty array.
 

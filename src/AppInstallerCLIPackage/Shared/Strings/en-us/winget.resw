@@ -3614,6 +3614,18 @@ An unlocalized JSON fragment will follow on another line.</comment>
   <data name="APPINSTALLER_CLI_ERROR_FONT_ALREADY_INSTALLED" xml:space="preserve">
     <value>Font package is already installed.</value>
   </data>
+  <data name="JsonCompactArgumentDescription" xml:space="preserve">
+    <value>Write JSON on one line</value>
+    <comment>Command help. This option removes indentation and line breaks between JSON fields.</comment>
+  </data>
+  <data name="JsonVersionHistoryUnavailable" xml:space="preserve">
+    <value>Could not retrieve all package versions from {0}.</value>
+    <comment>{Locked="{0}"} The package source name replaces {0}. The package still appears in the results.</comment>
+  </data>
+  <data name="JsonUnsupportedCommand" xml:space="preserve">
+    <value>This command does not support JSON output.</value>
+    <comment>Shown when a user requests JSON for a command that cannot produce it.</comment>
+  </data>
   <data name="JsonOutputArgumentDescription" xml:space="preserve">
     <value>Write results as JSON</value>
     <comment>Shown beside --json in command help. Results go to standard output.</comment>

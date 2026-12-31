@@ -10,6 +10,8 @@
 #include <Commands/SourceCommand.h>
 #include <Commands/UpgradeCommand.h>
 #include <Workflows/SourceFlow.h>
+#include <Workflows/WorkflowBase.h>
+#include <Commands/InstallCommand.h>
 #include <AppInstallerDateTime.h>
 #include <winget/ManifestYamlParser.h>
 #include <json/json.h>
@@ -31,6 +33,7 @@ namespace
         context.SetExecutingCommand(&command);
         command.ValidateArguments(context.Args);
         command.Execute(context);
+        context.Reporter.CompleteJsonOutput(command.FullName(), context.GetTerminationHR());
 
         INFO(output.str());
         REQUIRE(context.GetTerminationHR() == expected);
@@ -41,7 +44,41 @@ namespace
         Json::Value result;
         std::string errors;
         REQUIRE(Json::parseFromStream(reader, input, &result, &errors));
-        return result;
+        REQUIRE(result["schemaVersion"].asString() == "1.31");
+        REQUIRE(result["$schema"].asString() == "urn:winget:cli-output:1.31");
+        REQUIRE(result["command"].asString() == (command.FullName() == "source:list" ? "source list" : command.Name()));
+        REQUIRE(result["arguments"]["json"].isArray());
+        REQUIRE(result["arguments"]["json"].empty());
+        REQUIRE(result["warnings"].isArray());
+        REQUIRE(result.isMember("error"));
+        if (FAILED(expected))
+        {
+            REQUIRE(result["error"]["hresult"].asInt() == expected);
+        }
+        else
+        {
+            REQUIRE(result["error"].isNull());
+        }
+
+        auto& data = result["result"];
+        if (context.Args.Contains(Args::Type::ListVersions))
+        {
+            return data["versions"];
+        }
+        if (command.Name() == "show")
+        {
+            return data["package"];
+        }
+        if (command.Name() == "features")
+        {
+            return data["features"];
+        }
+        if (command.FullName() == "source:list")
+        {
+            return data["sources"];
+        }
+        REQUIRE(data["truncated"].isBool());
+        return data["packages"];
     }
 }
 
@@ -169,6 +206,7 @@ TEST_CASE("JsonOutput_PackageSources", "[JsonOutput][workflow]")
         if (original->Details.Origin == SourceOrigin::User)
         {
             auto stable = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe.yaml"));
+            stable.Id = "Original.Package";
             auto preview = installed;
             preview.Channel = "preview";
             package->Available.emplace_back(TestPackage::Make(std::vector{ stable, preview }, original));
@@ -190,12 +228,47 @@ TEST_CASE("JsonOutput_PackageSources", "[JsonOutput][workflow]")
     REQUIRE(available[0]["Source"].asString() == "TestSource");
     REQUIRE(available[0]["Versions"][0]["Version"].asString() == "3.0.0.0");
     REQUIRE(row["AvailableVersion"] == available[tracked ? 1 : 0]["Versions"][0]["Version"]);
+    REQUIRE(row["UpgradeId"] == available[tracked ? 1 : 0]["Id"]);
     if (tracked)
     {
         REQUIRE(row["InstalledSource"].asString() == "Original");
         REQUIRE(available[1]["Source"] == row["InstalledSource"]);
         REQUIRE(available[1]["Versions"][1]["Channel"].asString() == "preview");
     }
+}
+
+TEST_CASE("JsonOutput_UnavailableHistory", "[JsonOutput][workflow]")
+{
+    using namespace AppInstaller::Repository;
+    struct UnavailableHistory : TestPackage
+    {
+        using TestPackage::TestPackage;
+        std::vector<PackageVersionKey> GetVersionKeys() const override
+        {
+            THROW_HR(E_FAIL);
+        }
+    };
+
+    auto other = std::make_shared<TestSource>();
+    other->Details.Name = "Other";
+    other->Details.Identifier = "OtherId";
+    TestSourceResult packages("Test.Package", [other](std::vector<ResultMatch>& matches, std::weak_ptr<const ISource> source)
+    {
+        auto installed = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Exe.yaml"));
+        auto update = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe_2.yaml"));
+        auto package = TestCompositePackage::Make(installed, TestCompositePackage::MetadataMap{}, std::vector{ update }, source);
+        package->Available.emplace_back(std::make_shared<UnavailableHistory>(std::vector{ update }, other));
+        matches.emplace_back(package, PackageMatchFilter(PackageMatchField::Id, MatchType::Exact, installed.Id));
+    });
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ packages }));
+    ListCommand list({});
+    auto rows = RunJsonCommand(list, context, output, {});
+    REQUIRE(rows[0]["UpgradeSource"].asString() == "TestSource");
+    REQUIRE(rows[0]["AvailablePackages"][1]["Versions"].isNull());
+    REQUIRE(output.str().find("JsonVersionHistoryUnavailable") != std::string::npos);
 }
 
 TEST_CASE("JsonOutput_InstalledArchitectures", "[JsonOutput][workflow]")
@@ -262,6 +335,7 @@ TEST_CASE("JsonOutput_Show", "[JsonOutput][workflow]")
         REQUIRE(result["Installer"]["Dependencies"].isArray());
         REQUIRE_FALSE(result["Installer"].isMember("ProductId"));
         REQUIRE(result["Installer"]["Type"].asString() == "exe");
+        REQUIRE(result["Installer"]["Scope"].isString());
         REQUIRE_FALSE(result["Installer"].isMember("NestedInstallerType"));
         REQUIRE_FALSE(result["Installer"].isMember("NestedInstallerFiles"));
     }
@@ -307,7 +381,7 @@ TEST_CASE("JsonOutput_SourceList", "[JsonOutput][workflow]")
 {
     std::ostringstream output;
     TestContext context{ output, std::cin };
-    SourceListCommand list({});
+    SourceListCommand list("source");
     context.Override({ Workflow::GetSourceListWithFilter, [](TestContext& ctx)
     {
         AppInstaller::Repository::SourceDetails source;
@@ -354,56 +428,99 @@ TEST_CASE("JsonOutput_Features", "[JsonOutput][workflow]")
 TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
 {
     std::ostringstream output;
-    std::ostringstream diagnostics;
     Reporter reporter{ output, std::cin };
-    reporter.SetJsonOutput();
+    Args args;
+    args.AddArg(Args::Type::JsonOutput);
+    reporter.SetJsonOutput(args);
     reporter.Info() << "info";
-    reporter.ReportWarning(Resource::String::SearchTruncated);
+    reporter.ReportSearchTruncation();
     reporter.ReportSourceWarning(Resource::String::SearchFailureWarning, "TestSource");
     reporter.Error() << "error" << std::endl;
-    Json::Value result{ Json::objectValue };
-    result["Features"][0]["Enabled"] = true;
-    reporter.WriteJson(result);
-    REQUIRE(output.str().find("{\n  \"Features\":") == 0);
+    reporter.SetJsonResult("packages", Json::Value{ Json::arrayValue });
+    REQUIRE(output.str().empty());
+    reporter.CompleteJsonOutput("root:search", APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
+    REQUIRE(output.str().find("{\n  \"") == 0);
     REQUIRE(output.str().find('\x1b') == std::string::npos);
     std::istringstream input{ output.str() };
-    Json::Value parsed;
-    input >> parsed;
-    REQUIRE(parsed == result);
-    reporter.WriteJsonDiagnostics(diagnostics, APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
-    std::istringstream messages{ diagnostics.str() };
     Json::Value document;
-    messages >> document;
-    REQUIRE(document["Error"]["HResult"].asInt() == APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
-    REQUIRE(document["Error"]["Message"].asString() == "error");
-    const auto& warnings = document["Warnings"];
+    input >> document;
+    REQUIRE(document["command"].asString() == "search");
+    REQUIRE(document["result"]["truncated"].asBool());
+    REQUIRE(document["result"]["packages"].isArray());
+    REQUIRE(document["error"]["hresult"].asInt() == APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
+    REQUIRE(document["error"]["message"].asString() == "error");
+    const auto& warnings = document["warnings"];
     REQUIRE(warnings.size() == 2);
-    REQUIRE(warnings[0]["Code"].asString() == "SearchTruncated");
-    REQUIRE_FALSE(warnings[0].isMember("Source"));
-    REQUIRE(warnings[1]["Code"].asString() == "SearchFailureWarning");
-    REQUIRE(warnings[1]["Source"].asString() == "TestSource");
-    REQUIRE_FALSE(warnings[1]["Message"].asString().empty());
+    REQUIRE(warnings[0]["code"].asString() == "SearchTruncated");
+    REQUIRE_FALSE(warnings[0].isMember("source"));
+    REQUIRE(warnings[1]["code"].asString() == "SearchFailureWarning");
+    REQUIRE(warnings[1]["source"].asString() == "TestSource");
+    REQUIRE_FALSE(warnings[1]["message"].asString().empty());
 }
 
-TEST_CASE("JsonOutput_DiagnosticLevels", "[JsonOutput]")
+TEST_CASE("JsonOutput_Invocation", "[JsonOutput]")
 {
     std::ostringstream output;
-    std::ostringstream diagnostics;
-    Reporter reporter{ output, std::cin };
-    reporter.SetJsonOutput();
+    TestContext context{ output, std::cin };
+    SearchCommand search({});
+    Invocation invocation{ std::vector<std::string>{ "git", "-n", "1", "-j", "--compact", "--sort", "name", "--sort", "id",
+        "--header", "private-header", "--authentication-account", "private-account", "--proxy", "private-proxy" } };
+    search.ParseArguments(invocation, context.Args);
+    auto& reporter = context.Reporter;
+    reporter.SetJsonOutput(context.Args);
     reporter.SetLevelMask(Reporter::Level::Warning, false);
-    reporter.ReportWarning(Resource::String::SearchTruncated);
-    reporter.WriteJsonDiagnostics(diagnostics, S_OK);
-    REQUIRE(diagnostics.str().empty());
-
-    reporter.WriteJsonDiagnostics(diagnostics, APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
-    std::istringstream messages{ diagnostics.str() };
+    reporter.ReportSearchTruncation();
+    reporter.SetJsonResult("packages", Json::Value{ Json::arrayValue });
+    reporter.CompleteJsonOutput("root:search", S_OK);
+    REQUIRE(output.str().find('\n') == output.str().size() - 1);
+    REQUIRE(output.str().find("private-") == std::string::npos);
+    std::istringstream input{ output.str() };
     Json::Value document;
-    messages >> document;
-    REQUIRE_FALSE(document.isMember("Warnings"));
-    REQUIRE(document["Error"]["HResult"].asInt() == APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
-    REQUIRE_FALSE(document["Error"]["Message"].asString().empty());
-    REQUIRE(output.str().empty());
+    input >> document;
+    const auto& args = document["arguments"];
+    REQUIRE(args["query"][0].asString() == "git");
+    REQUIRE(args["count"][0].asString() == "1");
+    REQUIRE(args["json"].isArray());
+    REQUIRE(args["compact"].isArray());
+    REQUIRE(args["sort"][0].asString() == "name");
+    REQUIRE(args["sort"][1].asString() == "id");
+    REQUIRE_FALSE(args.isMember("source"));
+    REQUIRE(args["header"][0].asString() == "<redacted>");
+    REQUIRE(document["result"]["truncated"].asBool());
+    REQUIRE(document["warnings"].empty());
+    REQUIRE(document["error"].isNull());
+}
+
+TEST_CASE("JsonOutput_Validation", "[JsonOutput][command]")
+{
+    SearchCommand search({});
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    SECTION("Queries use silent authentication")
+    {
+        Invocation invocation{ std::vector<std::string>{ "-n", "1", "-j" } };
+        search.ParseArguments(invocation, context.Args);
+        context.UpdateForArgs();
+        search.ValidateArguments(context.Args);
+        REQUIRE(Workflow::GetAuthenticationArguments(context).Mode == AppInstaller::Authentication::AuthenticationMode::Silent);
+    }
+    SECTION("Invalid requests")
+    {
+        auto arguments = GENERATE(std::vector<std::string>{ "-n", "1junk", "-j" },
+            std::vector<std::string>{ "git", "--compact" },
+            std::vector<std::string>{ "git", "-j", "--authentication-mode", "interactive" },
+            std::vector<std::string>{ "git", "-j", "--authentication-mode", "silentPreferred" });
+        Invocation invocation{ std::move(arguments) };
+        search.ParseArguments(invocation, context.Args);
+        REQUIRE_THROWS_AS(search.ValidateArguments(context.Args), CommandException);
+    }
+    SECTION("Unsupported operations fail before execution")
+    {
+        InstallCommand install({});
+        Invocation invocation{ std::vector<std::string>{ "Test.Package", GENERATE("-j", "--json") } };
+        REQUIRE_THROWS_AS(install.ParseArguments(invocation, context.Args), CommandException);
+        REQUIRE(context.Args.Contains(Args::Type::JsonOutput));
+    }
 }
 
 TEST_CASE("JsonOutput_Compact", "[JsonOutput]")

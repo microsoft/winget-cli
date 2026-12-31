@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "JsonOutput.h"
+#include "Argument.h"
 #include <winget/Runtime.h>
 #include <wil/win32_helpers.h>
 #include <filesystem>
@@ -9,6 +10,54 @@
 
 namespace AppInstaller::CLI
 {
+    Json::Value GetJsonArguments(const Execution::Args& args)
+    {
+        using Type = Execution::Args::Type;
+        Json::Value result{ Json::objectValue };
+        for (auto type : args.GetTypes())
+        {
+            auto& values = result[std::string{ ArgumentCommon::ForType(type).Name }];
+            values = Json::arrayValue;
+
+            // Only echo known query values. Headers, account names and proxies may contain credentials.
+            switch (type)
+            {
+            case Type::Query:
+            case Type::MultiQuery:
+            case Type::Id:
+            case Type::Name:
+            case Type::Moniker:
+            case Type::Command:
+            case Type::Tag:
+            case Type::Source:
+            case Type::SourceName:
+            case Type::Count:
+            case Type::Version:
+            case Type::Channel:
+            case Type::Sort:
+            case Type::Locale:
+            case Type::OutputLocale:
+            case Type::InstallScope:
+            case Type::InstallArchitecture:
+            case Type::InstallerArchitecture:
+            case Type::InstallerType:
+            case Type::AuthenticationMode:
+                for (const auto& value : *args.GetArgs(type))
+                {
+                    values.append(value);
+                }
+                break;
+            default:
+                if (args.GetCount(type))
+                {
+                    values.append("<redacted>");
+                }
+                break;
+            }
+        }
+        return result;
+    }
+
     namespace
     {
         std::filesystem::path FindJq()

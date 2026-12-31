@@ -15,7 +15,7 @@
 #include <winget/OutputDebugStringLogger.h>
 #include <winget/Resources.h>
 #include "Public/ShutdownMonitoring.h"
-#include <iostream>
+#include "JsonOutput.h"
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
 #include <winget/Debugging.h>
@@ -241,9 +241,13 @@ namespace AppInstaller::CLI
 
         // The root command is our fallback in the event of very bad or very little input
         std::unique_ptr<Command> command = std::make_unique<RootCommand>();
+        auto wantsJson = [&]()
+        {
+            return context.Args.Contains(Execution::Args::Type::JsonOutput) && !context.Args.Contains(Execution::Args::Type::Help);
+        };
         auto finish = [&](HRESULT result)
         {
-            context.Reporter.WriteJsonDiagnostics(std::cerr, result);
+            context.Reporter.CompleteJsonOutput(command->FullName(), result);
             return result;
         };
 
@@ -251,22 +255,34 @@ namespace AppInstaller::CLI
         {
             auto logArguments = wil::scope_exit([&]() { invocation.Log(context.Args, GetCommandLineW()); });
 
-            // Block CLI execution if WinGetCommandLineInterfaces is disabled by Policy
-            if (!Settings::GroupPolicies().IsEnabled(Settings::TogglePolicy::Policy::WinGetCommandLineInterfaces))
+            // Resolve the output format before reporting a policy block. Do not apply settings or execute commands.
+            const bool enabled = Settings::GroupPolicies().IsEnabled(Settings::TogglePolicy::Policy::WinGetCommandLineInterfaces);
+            try
+            {
+                while (auto subCommand = command->FindSubCommand(invocation))
+                {
+                    command = std::move(subCommand);
+                }
+                auto logCommand = wil::scope_exit([&]()
+                    {
+                        Logging::Telemetry().LogCommand(command->FullName(), wantsJson() ? JsonSchemaVersion : std::string_view{});
+                    });
+                command->ParseArguments(invocation, context.Args);
+            }
+            catch (...)
+            {
+                if (enabled)
+                {
+                    throw;
+                }
+            }
+
+            if (!enabled)
             {
                 AICLI_LOG(CLI, Error, << "WinGet is disabled by group policy");
                 throw Settings::GroupPolicyException(Settings::TogglePolicy::Policy::WinGetCommandLineInterfaces);
             }
 
-            std::unique_ptr<Command> subCommand = command->FindSubCommand(invocation);
-            while (subCommand)
-            {
-                command = std::move(subCommand);
-                subCommand = command->FindSubCommand(invocation);
-            }
-            Logging::Telemetry().LogCommand(command->FullName());
-
-            command->ParseArguments(invocation, context.Args);
             context.UpdateForArgs();
             context.SetExecutingCommand(command.get());
             command->ValidateArguments(context.Args);
@@ -275,9 +291,9 @@ namespace AppInstaller::CLI
         catch (const CommandException& ce)
         {
             // Parsing can fail after --json but before UpdateForArgs selects the output channel.
-            if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+            if (wantsJson())
             {
-                context.Reporter.SetJsonOutput();
+                context.Reporter.SetJsonOutput(context.Args);
                 context.Reporter.Error() << ce.Message();
             }
             else
@@ -289,6 +305,10 @@ namespace AppInstaller::CLI
         }
         catch (const Settings::GroupPolicyException& e)
         {
+            if (wantsJson())
+            {
+                context.Reporter.SetJsonOutput(context.Args);
+            }
             // Report any action blocked by Group Policy.
             auto policy = Settings::TogglePolicy::GetPolicy(e.Policy());
             AICLI_LOG(CLI, Error, << "Operation blocked by Group Policy: " << policy.RegValueName());

@@ -41,6 +41,7 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **-l, --location**                | Location to upgrade to (if supported).                                                                                     |
 | **--force**                       | When a hash mismatch is discovered will ignore the error and attempt to install the package.                                |
 | **-j, --json** | List available upgrades in JSON format. |
+| **--compact** | Write JSON on one line. Requires **--json**. |
 | **--all**                         | Updates all available packages to the latest application.                                                                  |
 | **--include-unknown**            | Attempt to upgrade a package even if the package's current version is unknown.                                              |
 | **--ignore-unknown**             | Suppress notices about skipped packages with unknown versions. Available when listing upgrades or using `--all`; cannot be combined with `--include-unknown`. |
@@ -69,7 +70,7 @@ The options allow you to customize the upgrade experience to meet your needs.
 
 ### JSON output
 
-Run `winget upgrade -j` to list upgrades. `UpgradeSource` identifies the source of `AvailableVersion`. The [installed package fields](list.md#json-output) include the installation source and other available versions.
+Run `winget upgrade -j` to list candidates in `result.packages`. Use `UpgradeId` and `UpgradeSource` to identify the package that supplies `AvailableVersion`. See [installed package fields](list.md#json-output).
 
 ### Example queries
 

@@ -24,6 +24,8 @@
 
 namespace AppInstaller::CLI::Execution
 {
+    struct Args;
+
 #define WINGET_OSTREAM_FORMAT_HRESULT(hr) "0x" << Logging::SetHRFormat << hr
 
     // One of the options available to the users when prompting for something.
@@ -103,9 +105,11 @@ namespace AppInstaller::CLI::Execution
         // Get a stream for outputting completion words.
         OutputStream Completion() { return OutputStream(*m_out, m_channel == Channel::Completion, false); }
 
-        // Keep command diagnostics separate from the JSON result.
-        void SetJsonOutput();
-        void WriteJsonDiagnostics(std::ostream& out, HRESULT result) const;
+        // Write the document once the command's final HRESULT is known.
+        void SetJsonOutput(const Args& args);
+        void SetJsonResult(const char* key, ::Json::Value value);
+        void ReportSearchTruncation();
+        void CompleteJsonOutput(std::string_view command, HRESULT result);
         void WriteJson(const ::Json::Value& value, bool prettyPrint = true);
         OutputStream Json() { return OutputStream(*m_out, m_channel == Channel::Json, false); }
 

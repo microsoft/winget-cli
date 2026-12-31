@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "Command.h"
+#include <charconv>
 #include "Resources.h"
 #include "Sixel.h"
 #include <winget/AdminSettings.h>
@@ -625,6 +626,10 @@ namespace AppInstaller::CLI
                     {
                         if (hasValue)
                         {
+                            if (arg.ExecArgType() == Execution::Args::Type::JsonOutput)
+                            {
+                                m_executionArgs.AddArg(arg.ExecArgType());
+                            }
                             return CommandException(Resource::String::FlagContainAdjoinedError(currArg));
                         }
 
@@ -667,6 +672,15 @@ namespace AppInstaller::CLI
     void Command::ParseArguments(Invocation& inv, Execution::Args& execArgs) const
     {
         auto definedArgs = GetArguments();
+        const bool supportsJson = std::any_of(definedArgs.begin(), definedArgs.end(), [](const Argument& arg)
+            {
+                return arg.ExecArgType() == Execution::Args::Type::JsonOutput;
+            });
+        // Recognize an unsupported output request only during parsing, without advertising it in help.
+        if (!supportsJson)
+        {
+            definedArgs.push_back(Argument::ForType(Execution::Args::Type::JsonOutput));
+        }
         Argument::GetCommon(definedArgs);
 
         ParseArgumentsStateMachine stateMachine{ inv, execArgs, std::move(definedArgs) };
@@ -674,6 +688,11 @@ namespace AppInstaller::CLI
         while (stateMachine.Step())
         {
             stateMachine.ThrowIfError();
+        }
+
+        if (!supportsJson && execArgs.Contains(Execution::Args::Type::JsonOutput))
+        {
+            throw CommandException(Resource::String::JsonUnsupportedCommand);
         }
 
         // Special handling for multi-query arguments:
@@ -688,6 +707,8 @@ namespace AppInstaller::CLI
         {
             return;
         }
+
+        Argument::ValidateArgumentDependency(execArgs, Execution::Args::Type::JsonCompact, Execution::Args::Type::JsonOutput);
 
         // Common arguments need to be validated with command arguments, as there may be common arguments blocked by Experimental Feature or Group Policy
         auto allArgs = GetArguments();
@@ -740,15 +761,11 @@ namespace AppInstaller::CLI
 
         if (execArgs.Contains(Execution::Args::Type::Count))
         {
-            try
-            {
-                int countRequested = std::stoi(std::string(execArgs.GetArg(Execution::Args::Type::Count)));
-                if (countRequested < 1 || countRequested > 1000)
-                {
-                    throw CommandException(Resource::String::CountOutOfBoundsError);
-                }
-            }
-            catch (...)
+            auto value = execArgs.GetArg(Execution::Args::Type::Count);
+            int countRequested = 0;
+            const auto end = value.data() + value.size();
+            auto parsed = std::from_chars(value.data(), end, countRequested);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || countRequested < 1 || countRequested > 1000)
             {
                 throw CommandException(Resource::String::CountOutOfBoundsError);
             }
@@ -829,7 +846,12 @@ namespace AppInstaller::CLI
 
         if (execArgs.Contains(Execution::Args::Type::AuthenticationMode))
         {
-            if (Authentication::ConvertToAuthenticationMode(execArgs.GetArg(Execution::Args::Type::AuthenticationMode)) == Authentication::AuthenticationMode::Unknown)
+            auto mode = Authentication::ConvertToAuthenticationMode(execArgs.GetArg(Execution::Args::Type::AuthenticationMode));
+            if (execArgs.Contains(Execution::Args::Type::JsonOutput) && mode != Authentication::AuthenticationMode::Silent)
+            {
+                throw CommandException(Resource::String::InvalidArgumentValueError(ArgumentCommon::ForType(Execution::Args::Type::AuthenticationMode).Name, "silent"_lis));
+            }
+            if (mode == Authentication::AuthenticationMode::Unknown)
             {
                 auto validOptions = Utility::Join(", "_liv, std::vector<Utility::LocIndString>{ "interactive"_lis, "silentPreferred"_lis, "silent"_lis });
                 throw CommandException(Resource::String::InvalidArgumentValueError(ArgumentCommon::ForType(Execution::Args::Type::AuthenticationMode).Name, validOptions));

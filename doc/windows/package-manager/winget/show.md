@@ -43,6 +43,7 @@ The following options are available.
 | **-s,--source** |   Find the application using the specified [source](source.md). |
 | **-e,--exact**     | Find the application using exact match. |
 | **-j,--json** | Show package details in JSON format. |
+| **--compact** | Write JSON on one line. Requires **--json**. |
 | **--versions**    | Show available versions of the application. |
 | **--scope** | Select install scope (user or machine). |
 | **-a, --architecture** | Select the architecture. |
@@ -84,7 +85,7 @@ If a single application is detected, the following data will be displayed.
 | **Download Url** | The Url of the installer. |
 | **SHA256** | The Sha-256 of the installer.  |
 
-Use `winget show Gyan.FFmpeg --json` to see the selected installer. For a ZIP archive, `Installer.Type` is `zip`. `Installer.NestedInstallerType` identifies the installer inside, and `Installer.NestedInstallerFiles` lists its files and any portable command aliases.
+Use `winget show Gyan.FFmpeg --json` to see the selected installer in `result.package.Installer`. For a ZIP archive, `Type` is `zip`. `NestedInstallerType` identifies the installer inside, and `NestedInstallerFiles` lists its files and portable command aliases. Use `--versions` to read `result.versions`.
 
 ## Related topics
 

@@ -280,19 +280,24 @@ namespace AppInstaller::Logging
         Log().SetTag(Tag::HeadersComplete);
     }
 
-    void TelemetryTraceLogger::LogCommand(std::string_view commandName) const noexcept
+    void TelemetryTraceLogger::LogCommand(std::string_view commandName, std::string_view outputSchemaVersion) const noexcept
     {
         if (IsTelemetryEnabled())
         {
+            const std::string_view format = outputSchemaVersion.empty() ? "text" : "json";
             AICLI_TraceLoggingWriteActivity(
                 "CommandFound",
                 AICLI_TraceLoggingStringView(commandName, "Command"),
+                AICLI_TraceLoggingStringView(format, "OutputFormat"),
+                AICLI_TraceLoggingStringView(outputSchemaVersion, "OutputSchemaVersion"),
                 TelemetryPrivacyDataTag(PDT_ProductAndServicePerformance | PDT_ProductAndServiceUsage),
                 TraceLoggingKeyword(MICROSOFT_KEYWORD_CRITICAL_DATA));
 
             if (m_useSummary)
             {
                 m_summary.Command = commandName;
+                m_summary.OutputFormat = format;
+                m_summary.OutputSchemaVersion = outputSchemaVersion;
             }
         }
 
@@ -899,6 +904,8 @@ namespace AppInstaller::Logging
                     TraceLoggingBool(m_summary.IsCOMCall, "IsCOMCall"),
                     TraceLoggingUInt32(static_cast<UINT32>(m_summary.ExecutionLevel), "ExecutionLevel"),
                     AICLI_TraceLoggingStringView(m_summary.Command, "Command"),
+                    AICLI_TraceLoggingStringView(m_summary.OutputFormat, "OutputFormat"),
+                    AICLI_TraceLoggingStringView(m_summary.OutputSchemaVersion, "OutputSchemaVersion"),
                     TraceLoggingBool(m_summary.CommandSuccess, "CommandSuccess"),
                     TraceLoggingBool(m_summary.IsManifestLocal, "IsManifestLocal"),
                     AICLI_TraceLoggingStringView(m_summary.PackageIdentifier, "PackageIdentifier"),

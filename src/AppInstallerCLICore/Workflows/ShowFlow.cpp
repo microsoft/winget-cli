@@ -33,6 +33,10 @@ namespace AppInstaller::CLI::Workflow
             result["Type"] = std::string{ Manifest::InstallerTypeToString(installer.BaseInstallerType) };
             result["Architecture"] = Utility::ToLower(Utility::ToString(installer.Arch));
             AddOptionalJsonString(result, "Locale", installer.Locale);
+            if (installer.Scope != Manifest::ScopeEnum::Unknown)
+            {
+                result["Scope"] = std::string{ Manifest::ScopeToString(installer.Scope) };
+            }
             AddOptionalJsonString(result, "Url", installer.Url);
             AddOptionalJsonString(result, "ProductId", installer.ProductId);
             AddOptionalJsonString(result, "ReleaseDate", installer.ReleaseDate);
@@ -95,6 +99,7 @@ namespace AppInstaller::CLI::Workflow
             result["Id"] = manifest.Id;
             result["Name"] = locale.Get<Manifest::Localization::PackageName>();
             result["Version"] = manifest.Version;
+            AddOptionalJsonString(result, "PackageLocale", locale.Locale);
             AddOptionalJsonString(result, "Channel", manifest.Channel);
             AddOptionalJsonString(result, "Moniker", manifest.Moniker);
             if (context.Contains(Execution::Data::PackageVersion))
@@ -211,7 +216,7 @@ namespace AppInstaller::CLI::Workflow
             {
                 context.Reporter.ReportWarning(Resource::String::NoApplicableInstallers);
             }
-            context.Reporter.WriteJson(GetManifestJson(context));
+            context.Reporter.SetJsonResult("package", GetManifestJson(context));
             return;
         }
 
@@ -347,7 +352,7 @@ namespace AppInstaller::CLI::Workflow
             version["Version"] = manifest.Version;
             AddOptionalJsonString(version, "Channel", manifest.Channel);
             result.append(std::move(version));
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("versions", std::move(result));
             return;
         }
 

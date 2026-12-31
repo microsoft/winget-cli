@@ -10,6 +10,7 @@
 #include "TableOutput.h"
 #include "JsonOutput.h"
 #include <json/json.h>
+#include <map>
 #include <winget/UserSettings.h>
 #include <winget/ManifestComparator.h>
 #include <winget/FileCache.h>
@@ -403,6 +404,8 @@ namespace AppInstaller::CLI::Workflow
             Utility::LocIndString Id;
             Utility::LocIndString InstalledVersion;
             std::string InstalledArchitecture;
+            std::shared_ptr<IPackageVersion> Upgrade;
+            bool RequiresExplicitUpgrade = false;
             Utility::LocIndString AvailableVersion;
             Utility::LocIndString Source;
             MatchCriteriaSortKey RelevanceKey;
@@ -446,28 +449,49 @@ namespace AppInstaller::CLI::Workflow
             }
         }
 
-        Json::Value GetAvailablePackagesJson(ICompositePackage& package)
+        using VersionHistory = std::map<std::pair<std::string, std::string>, Json::Value>;
+
+        Json::Value GetAvailablePackagesJson(Execution::Context& context, ICompositePackage& package, VersionHistory& history)
         {
             Json::Value packages{ Json::arrayValue };
             for (const auto& available : package.GetAvailable())
             {
                 Json::Value item{ Json::objectValue };
                 item["Id"] = available->GetProperty(PackageProperty::Id).get();
+                AddOptionalJsonString(item, "Name", available->GetProperty(PackageProperty::Name).get());
+                std::string sourceName;
+                std::string identifier;
                 if (auto source = available->GetSource())
                 {
-                    AddOptionalJsonString(item, "Source", source.GetDetails().Name);
+                    sourceName = source.GetDetails().Name;
+                    identifier = source.GetDetails().Identifier;
+                    AddOptionalJsonString(item, "Source", sourceName);
+                    AddOptionalJsonString(item, "SourceIdentifier", identifier);
                 }
 
-                // Version keys include the channel and do not require fetching each manifest.
-                Json::Value versions{ Json::arrayValue };
-                for (const auto& key : available->GetVersionKeys())
+                // Loading version keys can require a download. Share it across installations.
+                auto [entry, inserted] = history.try_emplace(std::make_pair(identifier.empty() ? sourceName : identifier, item["Id"].asString()));
+                if (inserted)
                 {
-                    Json::Value version{ Json::objectValue };
-                    version["Version"] = key.Version;
-                    AddOptionalJsonString(version, "Channel", key.Channel);
-                    versions.append(std::move(version));
+                    try
+                    {
+                        auto keys = available->GetVersionKeys();
+                        entry->second = Json::arrayValue;
+                        for (const auto& key : keys)
+                        {
+                            Json::Value version{ Json::objectValue };
+                            version["Version"] = key.Version;
+                            AddOptionalJsonString(version, "Channel", key.Channel);
+                            entry->second.append(std::move(version));
+                        }
+                    }
+                    catch (...)
+                    {
+                        LOG_CAUGHT_EXCEPTION();
+                        context.Reporter.ReportSourceWarning(Resource::String::JsonVersionHistoryUnavailable, sourceName);
+                    }
                 }
-                item["Versions"] = std::move(versions);
+                item["Versions"] = entry->second;
                 packages.append(std::move(item));
             }
             return packages;
@@ -687,7 +711,11 @@ namespace AppInstaller::CLI::Workflow
     {
         AppInstaller::Authentication::AuthenticationArguments authArgs;
 
-        if (context.Args.Contains(Execution::Args::Type::AuthenticationMode))
+        if (WI_IsFlagSet(context.GetFlags(), Execution::ContextFlag::DisableInteractivity))
+        {
+            authArgs.Mode = Authentication::AuthenticationMode::Silent;
+        }
+        else if (context.Args.Contains(Execution::Args::Type::AuthenticationMode))
         {
             authArgs.Mode = Authentication::ConvertToAuthenticationMode(context.Args.GetArg(Execution::Args::Type::AuthenticationMode));
         }
@@ -1141,11 +1169,7 @@ namespace AppInstaller::CLI::Workflow
                 }
                 result.append(std::move(package));
             }
-            if (searchResult.Truncated)
-            {
-                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
-            }
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("packages", std::move(result));
             return;
         }
 
@@ -1180,6 +1204,11 @@ namespace AppInstaller::CLI::Workflow
     void HandleSearchResultFailures(Execution::Context& context)
     {
         const auto& searchResult = context.Get<Execution::Data::SearchResult>();
+
+        if (searchResult.Truncated && context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            context.Reporter.ReportSearchTruncation();
+        }
 
         if (!searchResult.Failures.empty())
         {
@@ -1367,6 +1396,11 @@ namespace AppInstaller::CLI::Workflow
                     }
 
                     auto pinnedState = ConvertToPinTypeEnum(metadata[PackageVersionMetadata::PinnedState]);
+                    if (json)
+                    {
+                        line.Upgrade = updateAvailable ? latestVersion : nullptr;
+                        line.RequiresExplicitUpgrade = pinnedState == PinType::PinnedByManifest;
+                    }
                     if (updateIsPinned)
                     {
                         linesForPins.push_back(std::move(line));
@@ -1386,8 +1420,8 @@ namespace AppInstaller::CLI::Workflow
         if (json)
         {
             Json::Value result{ Json::arrayValue };
-            enum class UpgradeStatus : uint8_t { Available, RequiresExplicitUpgrade, BlockedByPin };
-            auto appendPackages = [&](std::vector<InstalledPackagesTableLine>& packages, UpgradeStatus status)
+            VersionHistory history;
+            auto appendPackages = [&](std::vector<InstalledPackagesTableLine>& packages, bool blockedByPin)
             {
                 SortInstalledPackagesTableLines(context, packages);
                 for (const auto& line : packages)
@@ -1405,15 +1439,17 @@ namespace AppInstaller::CLI::Workflow
                     {
                         AddOptionalJsonString(package, "InstalledSource", installedSource.GetDetails().Name);
                     }
-                    if (!line.AvailableVersion.empty())
+                    if (line.Upgrade)
                     {
+                        package["UpgradeId"] = line.Upgrade->GetProperty(PackageVersionProperty::Id).get();
+                        AddOptionalJsonString(package, "UpgradeChannel", line.Upgrade->GetProperty(PackageVersionProperty::Channel).get());
                         AddOptionalJsonString(package, "UpgradeSource", line.Source.get());
                     }
-                    package["AvailablePackages"] = GetAvailablePackagesJson(*line.Package);
+                    package["AvailablePackages"] = GetAvailablePackagesJson(context, *line.Package, history);
                     if (m_onlyShowUpgrades)
                     {
-                        package["RequiresExplicitUpgrade"] = status == UpgradeStatus::RequiresExplicitUpgrade;
-                        package["BlockedByPin"] = status == UpgradeStatus::BlockedByPin;
+                        package["RequiresExplicitUpgrade"] = line.RequiresExplicitUpgrade;
+                        package["BlockedByPin"] = blockedByPin;
                     }
                     if (context.Args.Contains(Execution::Args::Type::ListDetails))
                     {
@@ -1422,14 +1458,10 @@ namespace AppInstaller::CLI::Workflow
                     result.append(std::move(package));
                 }
             };
-            appendPackages(lines, UpgradeStatus::Available);
-            appendPackages(linesForExplicitUpgrade, UpgradeStatus::RequiresExplicitUpgrade);
-            appendPackages(linesForPins, UpgradeStatus::BlockedByPin);
+            appendPackages(lines, false);
+            appendPackages(linesForExplicitUpgrade, false);
+            appendPackages(linesForPins, true);
 
-            if (searchResult.Truncated)
-            {
-                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
-            }
             if (packagesWithUnknownVersionSkipped && !ignoreUnknown)
             {
                 context.Reporter.ReportWarning(Resource::String::UpgradeUnknownVersionCount, packagesWithUnknownVersionSkipped);
@@ -1438,7 +1470,7 @@ namespace AppInstaller::CLI::Workflow
             {
                 context.Reporter.ReportWarning(Resource::String::UpgradePinnedByUserCount, packagesWithUserPinsSkipped);
             }
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("packages", std::move(result));
             return;
         }
 
@@ -1533,9 +1565,9 @@ namespace AppInstaller::CLI::Workflow
 
             if (context.Args.Contains(Execution::Args::Type::JsonOutput))
             {
-                if (m_operationType != OperationType::Show || context.Args.Contains(Execution::Args::Type::ListVersions))
+                if (m_operationType != OperationType::Show)
                 {
-                    context.Reporter.WriteJson(Json::Value{ Json::arrayValue });
+                    context.Reporter.SetJsonResult(context.Args.Contains(Execution::Args::Type::ListVersions) ? "versions" : "packages", Json::Value{ Json::arrayValue });
                 }
                 else
                 {
@@ -2097,11 +2129,6 @@ namespace AppInstaller::CLI::Workflow
 
         if (context.Args.Contains(Execution::Args::Type::JsonOutput))
         {
-            if (context.Get<Execution::Data::SearchResult>().Truncated)
-            {
-                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
-            }
-
             const auto id = package->GetProperty(PackageProperty::Id);
             Json::Value result{ Json::arrayValue };
             for (const auto& version : versions)
@@ -2112,7 +2139,7 @@ namespace AppInstaller::CLI::Workflow
                 AddOptionalJsonString(item, "Channel", version.Channel);
                 result.append(std::move(item));
             }
-            context.Reporter.WriteJson(result);
+            context.Reporter.SetJsonResult("versions", std::move(result));
             return;
         }
 

@@ -1747,7 +1747,8 @@ namespace AppInstaller::Repository
                 result.Failures.emplace_back(SearchResult::Failure{ source.GetDetails().Name, std::current_exception() });
             }
 
-            // Move into the single result
+            // A source can hit the limit even when the merged count does not exceed it.
+            result.Truncated = result.Truncated || oneSourceResult.Truncated;
             std::move(oneSourceResult.Matches.begin(), oneSourceResult.Matches.end(), std::back_inserter(result.Matches));
             std::move(oneSourceResult.Failures.begin(), oneSourceResult.Failures.end(), std::back_inserter(result.Failures));
         }
