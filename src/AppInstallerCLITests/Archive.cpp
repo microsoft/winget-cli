@@ -370,7 +370,8 @@ TEST_CASE("TarArchiveWorkflow_CleansUpAfterInstall", "[archive][workflow]")
     ManifestInstaller installer;
     installer.BaseInstallerType = InstallerTypeEnum::Tar;
     installer.NestedInstallerType = InstallerTypeEnum::Exe;
-    installer.NestedInstallerFiles.emplace_back().RelativeFilePath = result == InstallResult::VerificationFailure ? "missing.exe" : "nested/setup file.txt";
+    installer.NestedInstallerFiles.emplace_back().RelativeFilePath =
+        std::string_view{ result == InstallResult::VerificationFailure ? "missing.exe" : "nested/setup file.txt" };
     context.Add<Execution::Data::Installer>(std::move(installer));
     context.Add<Execution::Data::InstallerPath>(archive);
     if (result != InstallResult::VerificationFailure)
