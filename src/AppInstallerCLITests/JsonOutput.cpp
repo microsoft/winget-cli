@@ -139,7 +139,63 @@ TEST_CASE("JsonOutput_InstalledPackages", "[JsonOutput][workflow]")
     REQUIRE(result[0]["InstalledVersion"].asString() == "1.0.0.0");
     REQUIRE(result[0]["IsUpdateAvailable"].asBool());
     REQUIRE(result[0]["AvailableVersion"].asString() == "3.0.0.0");
-    REQUIRE(result[0]["Source"].asString() == "TestSource");
+    REQUIRE_FALSE(result[0].isMember("Source"));
+    REQUIRE(result[0]["InstalledSource"].asString() == "TestSource");
+    REQUIRE(result[0]["UpgradeSource"].asString() == "TestSource");
+    const auto& available = result[0]["AvailablePackages"];
+    REQUIRE(available.size() == 1);
+    REQUIRE(available[0]["Id"] == result[0]["Id"]);
+    REQUIRE(available[0]["Source"].asString() == "TestSource");
+    const auto& versions = available[0]["Versions"];
+    REQUIRE(versions.size() == 3);
+    REQUIRE(versions[0]["Version"] == result[0]["AvailableVersion"]);
+    REQUIRE_FALSE(versions[0].isMember("Channel"));
+}
+
+TEST_CASE("JsonOutput_PackageSources", "[JsonOutput][workflow]")
+{
+    using namespace AppInstaller::Repository;
+    auto original = std::make_shared<TestSource>();
+    original->Details.Name = "Original";
+    original->Details.Identifier = "OriginalId";
+    const bool tracked = GENERATE(true, false);
+    original->Details.Origin = tracked ? SourceOrigin::User : SourceOrigin::Predefined;
+    TestSourceResult packages("Test.Package", [original](std::vector<ResultMatch>& matches, std::weak_ptr<const ISource> source)
+    {
+        auto installed = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("InstallFlowTest_Exe.yaml"));
+        auto update = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe_2.yaml"));
+        auto package = TestCompositePackage::Make(installed, TestCompositePackage::MetadataMap{}, std::vector{ update }, source);
+        package->Installed = TestPackage::Make(installed, TestPackage::MetadataMap{}, original);
+        if (original->Details.Origin == SourceOrigin::User)
+        {
+            auto stable = AppInstaller::Manifest::YamlParser::CreateFromPath(TestDataFile("UpdateFlowTest_Exe.yaml"));
+            auto preview = installed;
+            preview.Channel = "preview";
+            package->Available.emplace_back(TestPackage::Make(std::vector{ stable, preview }, original));
+        }
+        matches.emplace_back(package, PackageMatchFilter(PackageMatchField::Id, MatchType::Exact, installed.Id));
+    });
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    OverrideForCompositeInstalledSource(context, CreateTestSource({ packages }));
+    ListCommand list({});
+    auto result = RunJsonCommand(list, context, output, {});
+    REQUIRE(result.size() == 1);
+    const auto& row = result[0];
+    REQUIRE(row.isMember("InstalledSource") == tracked);
+    REQUIRE(row["UpgradeSource"].asString() == (tracked ? "Original" : "TestSource"));
+    const auto& available = row["AvailablePackages"];
+    REQUIRE(available.size() == (tracked ? 2u : 1u));
+    REQUIRE(available[0]["Source"].asString() == "TestSource");
+    REQUIRE(available[0]["Versions"][0]["Version"].asString() == "3.0.0.0");
+    REQUIRE(row["AvailableVersion"] == available[tracked ? 1 : 0]["Versions"][0]["Version"]);
+    if (tracked)
+    {
+        REQUIRE(row["InstalledSource"].asString() == "Original");
+        REQUIRE(available[1]["Source"] == row["InstalledSource"]);
+        REQUIRE(available[1]["Versions"][1]["Channel"].asString() == "preview");
+    }
 }
 
 TEST_CASE("JsonOutput_InstalledArchitectures", "[JsonOutput][workflow]")
@@ -171,6 +227,8 @@ TEST_CASE("JsonOutput_InstalledArchitectures", "[JsonOutput][workflow]")
     {
         const auto arch = item["InstalledArchitecture"].asString();
         REQUIRE((arch == "x64" || arch == "x86"));
+        REQUIRE_FALSE(item.isMember("UpgradeSource"));
+        REQUIRE(item["AvailablePackages"].size() == 1);
         REQUIRE(item.isMember("LocalId") == details);
         if (details)
         {
@@ -298,10 +356,11 @@ TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
     std::ostringstream output;
     std::ostringstream diagnostics;
     Reporter reporter{ output, std::cin };
-    reporter.SetJsonOutput(diagnostics);
+    reporter.SetJsonOutput();
     reporter.Info() << "info";
-    reporter.Warn() << "warning";
-    reporter.Error() << "error";
+    reporter.ReportWarning(Resource::String::SearchTruncated);
+    reporter.ReportSourceWarning(Resource::String::SearchFailureWarning, "TestSource");
+    reporter.Error() << "error" << std::endl;
     Json::Value result{ Json::objectValue };
     result["Features"][0]["Enabled"] = true;
     reporter.WriteJson(result);
@@ -311,7 +370,40 @@ TEST_CASE("JsonOutput_Diagnostics", "[JsonOutput]")
     Json::Value parsed;
     input >> parsed;
     REQUIRE(parsed == result);
-    REQUIRE(diagnostics.str() == "warningerror");
+    reporter.WriteJsonDiagnostics(diagnostics, APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
+    std::istringstream messages{ diagnostics.str() };
+    Json::Value document;
+    messages >> document;
+    REQUIRE(document["Error"]["HResult"].asInt() == APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
+    REQUIRE(document["Error"]["Message"].asString() == "error");
+    const auto& warnings = document["Warnings"];
+    REQUIRE(warnings.size() == 2);
+    REQUIRE(warnings[0]["Code"].asString() == "SearchTruncated");
+    REQUIRE_FALSE(warnings[0].isMember("Source"));
+    REQUIRE(warnings[1]["Code"].asString() == "SearchFailureWarning");
+    REQUIRE(warnings[1]["Source"].asString() == "TestSource");
+    REQUIRE_FALSE(warnings[1]["Message"].asString().empty());
+}
+
+TEST_CASE("JsonOutput_DiagnosticLevels", "[JsonOutput]")
+{
+    std::ostringstream output;
+    std::ostringstream diagnostics;
+    Reporter reporter{ output, std::cin };
+    reporter.SetJsonOutput();
+    reporter.SetLevelMask(Reporter::Level::Warning, false);
+    reporter.ReportWarning(Resource::String::SearchTruncated);
+    reporter.WriteJsonDiagnostics(diagnostics, S_OK);
+    REQUIRE(diagnostics.str().empty());
+
+    reporter.WriteJsonDiagnostics(diagnostics, APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
+    std::istringstream messages{ diagnostics.str() };
+    Json::Value document;
+    messages >> document;
+    REQUIRE_FALSE(document.isMember("Warnings"));
+    REQUIRE(document["Error"]["HResult"].asInt() == APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND);
+    REQUIRE_FALSE(document["Error"]["Message"].asString().empty());
+    REQUIRE(output.str().empty());
 }
 
 TEST_CASE("JsonOutput_Compact", "[JsonOutput]")

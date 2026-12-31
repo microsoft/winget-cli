@@ -281,7 +281,7 @@ namespace AppInstaller::CLI::Workflow
                     std::string customHeader{ context.Args.GetArg(Execution::Args::Type::CustomHeader) };
                     if (!source.SetCustomHeader(customHeader))
                     {
-                        context.Reporter.Warn() << Resource::String::HeaderArgumentNotApplicableForNonRestSourceWarning << std::endl;
+                        context.Reporter.ReportWarning(Resource::String::HeaderArgumentNotApplicableForNonRestSourceWarning);
                     }
                 }
 
@@ -297,7 +297,7 @@ namespace AppInstaller::CLI::Workflow
                 // We'll only report the source update failure as warning and continue
                 for (const auto& s : updateFailures)
                 {
-                    context.Reporter.Warn() << Resource::String::SourceOpenWithFailedUpdate(Utility::LocIndView{ s.Name }) << std::endl;
+                    context.Reporter.ReportSourceWarning(Resource::String::SourceOpenWithFailedUpdate, s.Name);
                 }
 
                 // Report sources that may need authentication
@@ -444,6 +444,33 @@ namespace AppInstaller::CLI::Workflow
             {
                 ShowSingleLineField(outputStream, label, Utility::LocIndView{ itr->second });
             }
+        }
+
+        Json::Value GetAvailablePackagesJson(ICompositePackage& package)
+        {
+            Json::Value packages{ Json::arrayValue };
+            for (const auto& available : package.GetAvailable())
+            {
+                Json::Value item{ Json::objectValue };
+                item["Id"] = available->GetProperty(PackageProperty::Id).get();
+                if (auto source = available->GetSource())
+                {
+                    AddOptionalJsonString(item, "Source", source.GetDetails().Name);
+                }
+
+                // Version keys include the channel and do not require fetching each manifest.
+                Json::Value versions{ Json::arrayValue };
+                for (const auto& key : available->GetVersionKeys())
+                {
+                    Json::Value version{ Json::objectValue };
+                    version["Version"] = key.Version;
+                    AddOptionalJsonString(version, "Channel", key.Channel);
+                    versions.append(std::move(version));
+                }
+                item["Versions"] = std::move(versions);
+                packages.append(std::move(item));
+            }
+            return packages;
         }
 
         void AddInstalledPackageDetails(Json::Value& package, const InstalledPackagesTableLine& line)
@@ -1116,7 +1143,7 @@ namespace AppInstaller::CLI::Workflow
             }
             if (searchResult.Truncated)
             {
-                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
             }
             context.Reporter.WriteJson(result);
             return;
@@ -1158,10 +1185,9 @@ namespace AppInstaller::CLI::Workflow
         {
             if (WI_IsFlagSet(context.GetFlags(), Execution::ContextFlag::TreatSourceFailuresAsWarning))
             {
-                auto warn = context.Reporter.Warn();
                 for (const auto& failure : searchResult.Failures)
                 {
-                    warn << Resource::String::SearchFailureWarning(Utility::LocIndView{ failure.SourceName }) << std::endl;
+                    context.Reporter.ReportSourceWarning(Resource::String::SearchFailureWarning, failure.SourceName);
                 }
             }
             else
@@ -1373,7 +1399,17 @@ namespace AppInstaller::CLI::Workflow
                     package["IsUpdateAvailable"] = !line.AvailableVersion.empty();
                     AddOptionalJsonString(package, "InstalledArchitecture", line.InstalledArchitecture);
                     AddOptionalJsonString(package, "AvailableVersion", line.AvailableVersion.get());
-                    AddOptionalJsonString(package, "Source", line.Source.get());
+                    // Without tracking data GetSource returns the local inventory source.
+                    auto installedSource = line.InstalledPackageVersion->GetSource();
+                    if (installedSource && installedSource.ContainsAvailablePackages())
+                    {
+                        AddOptionalJsonString(package, "InstalledSource", installedSource.GetDetails().Name);
+                    }
+                    if (!line.AvailableVersion.empty())
+                    {
+                        AddOptionalJsonString(package, "UpgradeSource", line.Source.get());
+                    }
+                    package["AvailablePackages"] = GetAvailablePackagesJson(*line.Package);
                     if (m_onlyShowUpgrades)
                     {
                         package["RequiresExplicitUpgrade"] = status == UpgradeStatus::RequiresExplicitUpgrade;
@@ -1392,15 +1428,15 @@ namespace AppInstaller::CLI::Workflow
 
             if (searchResult.Truncated)
             {
-                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
             }
             if (packagesWithUnknownVersionSkipped && !ignoreUnknown)
             {
-                context.Reporter.Warn() << Resource::String::UpgradeUnknownVersionCount(packagesWithUnknownVersionSkipped) << '\n';
+                context.Reporter.ReportWarning(Resource::String::UpgradeUnknownVersionCount, packagesWithUnknownVersionSkipped);
             }
             if (packagesWithUserPinsSkipped)
             {
-                context.Reporter.Warn() << Resource::String::UpgradePinnedByUserCount(packagesWithUserPinsSkipped) << '\n';
+                context.Reporter.ReportWarning(Resource::String::UpgradePinnedByUserCount, packagesWithUserPinsSkipped);
             }
             context.Reporter.WriteJson(result);
             return;
@@ -1580,7 +1616,7 @@ namespace AppInstaller::CLI::Workflow
                 {
                     AICLI_LOG(CLI, Info, << "Replacing search results with only those from the highest priority [" << (highestPriority ? std::to_string(highestPriority.value()) : "none"s) << "].");
                     searchResult.Matches = std::move(highestPriorityMatches);
-                    context.Reporter.Warn() << Resource::String::MultiplePackagesFoundFilteredBySourcePriority << std::endl;
+                    context.Reporter.ReportWarning(Resource::String::MultiplePackagesFoundFilteredBySourcePriority);
                 }
             }
 
@@ -2063,7 +2099,7 @@ namespace AppInstaller::CLI::Workflow
         {
             if (context.Get<Execution::Data::SearchResult>().Truncated)
             {
-                context.Reporter.Warn() << Resource::String::SearchTruncated << '\n';
+                context.Reporter.ReportWarning(Resource::String::SearchTruncated);
             }
 
             const auto id = package->GetProperty(PackageProperty::Id);

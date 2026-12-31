@@ -61,6 +61,10 @@ The options allow you to customize the list experience to meet your needs.
 | **--verbose,--verbose-logs** | Enables verbose logging for winget. |
 | **--disable-interactivity** | Disable interactive prompts. |
 
+### JSON output
+
+Run `winget list --json` to see the last recorded installation source in `InstalledSource` and the selected upgrade source in `UpgradeSource`. WinGet omits unknown sources. Each entry in `AvailablePackages` groups the versions and channels of a matching package by source. Use `AvailableVersion` for the selected upgrade.
+
 ### Example queries
 
 The following example lists a specific version of an application.

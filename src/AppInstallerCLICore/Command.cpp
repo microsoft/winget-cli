@@ -1177,7 +1177,7 @@ namespace AppInstaller::CLI
             if (!Settings::User().GetWarnings().empty() &&
                 !WI_IsFlagSet(command->GetOutputFlags(), CommandOutputFlags::IgnoreSettingsWarnings))
             {
-                context.Reporter.Warn() << Resource::String::SettingsWarnings << std::endl;
+                context.Reporter.ReportWarning(Resource::String::SettingsWarnings);
             }
 
             command->Execute(context);

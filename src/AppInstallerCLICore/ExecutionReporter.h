@@ -19,6 +19,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 
 
 namespace AppInstaller::CLI::Execution
@@ -88,6 +89,14 @@ namespace AppInstaller::CLI::Execution
         // Get a stream for warning output.
         OutputStream Warn() { return GetOutputStream(Level::Warning); }
 
+        template <typename... T>
+        void ReportWarning(Resource::StringId id, T... args)
+        {
+            GetOutputStream(Level::Warning, id) << id(args...) << std::endl;
+        }
+
+        void ReportSourceWarning(Resource::StringId id, std::string_view source);
+
         // Get a stream for error output.
         OutputStream Error() { return GetOutputStream(Level::Error); }
 
@@ -95,12 +104,13 @@ namespace AppInstaller::CLI::Execution
         OutputStream Completion() { return OutputStream(*m_out, m_channel == Channel::Completion, false); }
 
         // Keep command diagnostics separate from the JSON result.
-        void SetJsonOutput(std::ostream& diagnostics);
+        void SetJsonOutput();
+        void WriteJsonDiagnostics(std::ostream& out, HRESULT result) const;
         void WriteJson(const ::Json::Value& value, bool prettyPrint = true);
         OutputStream Json() { return OutputStream(*m_out, m_channel == Channel::Json, false); }
 
         // Gets a stream for output of the given level.
-        OutputStream GetOutputStream(Level level);
+        OutputStream GetOutputStream(Level level, Resource::StringId id = Resource::StringId::Empty(), std::string_view source = {});
 
         void EmptyLine() { GetBasicOutputStream() << std::endl; }
 
@@ -223,7 +233,8 @@ namespace AppInstaller::CLI::Execution
 
         Channel m_channel = Channel::Output;
         std::shared_ptr<BaseStream> m_out;
-        std::shared_ptr<BaseStream> m_diagnostics;
+        struct JsonDiagnostics;
+        std::shared_ptr<JsonDiagnostics> m_diagnostics;
         std::istream& m_in;
         std::optional<AppInstaller::Settings::VisualStyle> m_style;
         std::unique_ptr<IIndefiniteSpinner> m_spinner;

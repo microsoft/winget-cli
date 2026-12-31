@@ -13,7 +13,6 @@
 #include <winget/Resources.h>
 #include <winget/UserSettings.h>
 #include <winget/NetworkSettings.h>
-#include <iostream>
 
 using namespace AppInstaller::Checkpoints;
 
@@ -110,6 +109,13 @@ namespace AppInstaller::CLI::Execution
 
     void Context::UpdateForArgs()
     {
+        const bool jsonOutput = Args.Contains(Args::Type::JsonOutput) && !Args.Contains(Args::Type::Help);
+        if (jsonOutput)
+        {
+            SetFlags(ContextFlag::DisableInteractivity);
+            Reporter.SetJsonOutput();
+        }
+
         // Override the language used for winget's own output.
         // This takes precedence over the output locale user setting because it is applied later.
         // Unsupported values are reported by Command::ValidateArguments.
@@ -151,13 +157,6 @@ namespace AppInstaller::CLI::Execution
         else if (Args.Contains(Args::Type::NoProxy))
         {
             Network().SetProxyUri(std::nullopt);
-        }
-
-        const bool jsonOutput = Args.Contains(Args::Type::JsonOutput) && !Args.Contains(Args::Type::Help);
-        if (jsonOutput)
-        {
-            SetFlags(ContextFlag::DisableInteractivity);
-            Reporter.SetJsonOutput(std::cerr);
         }
 
         // Set visual style

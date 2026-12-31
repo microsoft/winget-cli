@@ -76,6 +76,12 @@ The search commands supports a number of options or filters to help limit the re
 | **-n, --count** | Restricts the output of the display to the specified count. |
 | **-s, --source** | Restricts the search to the specified [source](source.md) name. |
 
+## JSON output
+
+Run `winget search --tag git --count 1 -j` to get a JSON array on standard output. If the limit cuts off results, WinGet writes a separate JSON object to standard error with `SearchTruncated` in `Warnings[0].Code`.
+
+A failed query reports `Error.HResult` and `Error.Message` on standard error. Check the exit code even if the result is an empty array.
+
 ## Result ordering
 
 Results are displayed by relevance, then by name within equal-relevance groups, with or without a query. Relevance compares match type first, then matched-field importance. Name sorting is case-insensitive and uses Windows numeric sorting, so otherwise matching names containing `9.0` precede `10.0`.

@@ -4,7 +4,10 @@
 #include "ExecutionReporter.h"
 #include "JsonOutput.h"
 #include <AppInstallerErrors.h>
+#include <AppInstallerStrings.h>
 #include <charconv>
+#include <deque>
+#include <sstream>
 #include <json/json.h>
 #include <limits>
 
@@ -130,7 +133,31 @@ namespace AppInstaller::CLI::Execution
         }
     }
 
-    OutputStream Reporter::GetOutputStream(Level level)
+    struct Reporter::JsonDiagnostics
+    {
+        struct Message
+        {
+            std::ostringstream Text;
+            BaseStream Stream{ Text, true, false };
+        };
+
+        struct Warning : Message
+        {
+            std::string Code;
+            std::string Source;
+        };
+
+        // OutputStream holds a reference to its BaseStream across subsequent warnings.
+        std::deque<Warning> Warnings;
+        Message Error;
+    };
+
+    void Reporter::ReportSourceWarning(Resource::StringId id, std::string_view source)
+    {
+        GetOutputStream(Level::Warning, id, source) << id(Utility::LocIndView{ source }) << std::endl;
+    }
+
+    OutputStream Reporter::GetOutputStream(Level level, Resource::StringId id, std::string_view source)
     {
         // If the level is not enabled, return a default stream which is disabled
         if (WI_AreAllFlagsClear(m_enabledLevels, level))
@@ -138,9 +165,16 @@ namespace AppInstaller::CLI::Execution
             return OutputStream(*m_out, false, false);
         }
 
-        if (m_diagnostics && (level == Level::Warning || level == Level::Error))
+        if (m_diagnostics && level == Level::Error)
         {
-            return OutputStream(*m_diagnostics, true, false);
+            return OutputStream(m_diagnostics->Error.Stream, true, false);
+        }
+        if (m_diagnostics && level == Level::Warning)
+        {
+            auto& warning = m_diagnostics->Warnings.emplace_back();
+            warning.Code = Utility::ConvertToUTF8(id);
+            warning.Source = source;
+            return OutputStream(warning.Stream, true, false);
         }
 
         OutputStream result = GetBasicOutputStream();
@@ -184,21 +218,66 @@ namespace AppInstaller::CLI::Execution
         }
     }
 
-    void Reporter::SetJsonOutput(std::ostream& diagnostics)
+    void Reporter::SetJsonOutput()
     {
-        SetChannel(Channel::Json);
-        m_diagnostics = std::make_shared<BaseStream>(diagnostics, true, false);
+        if (!m_diagnostics)
+        {
+            SetChannel(Channel::Json);
+            m_diagnostics = std::make_shared<JsonDiagnostics>();
+        }
+    }
+
+    namespace
+    {
+        std::string SerializeJson(const ::Json::Value& value, bool prettyPrint)
+        {
+            ::Json::StreamWriterBuilder writer;
+            writer["indentation"] = prettyPrint ? "  " : "";
+            writer["enableYAMLCompatibility"] = prettyPrint;
+            writer["commentStyle"] = "None";
+            writer["emitUTF8"] = true;
+            return ::Json::writeString(writer, value);
+        }
+    }
+
+    void Reporter::WriteJsonDiagnostics(std::ostream& out, HRESULT result) const
+    {
+        if (!m_diagnostics)
+        {
+            return;
+        }
+
+        ::Json::Value diagnostics{ ::Json::objectValue };
+        for (const auto& warning : m_diagnostics->Warnings)
+        {
+            auto message = Utility::Trim(warning.Text.str());
+            if (!message.empty())
+            {
+                ::Json::Value item{ ::Json::objectValue };
+                item["Message"] = std::move(message);
+                AddOptionalJsonString(item, "Code", warning.Code);
+                AddOptionalJsonString(item, "Source", warning.Source);
+                diagnostics["Warnings"].append(std::move(item));
+            }
+        }
+
+        auto message = Utility::Trim(m_diagnostics->Error.Text.str());
+        if (FAILED(result) || !message.empty())
+        {
+            auto& error = diagnostics["Error"];
+            error["HResult"] = static_cast<::Json::Int>(result);
+            error["Message"] = message.empty() ? GetUserPresentableMessage(result) : std::move(message);
+        }
+
+        if (!diagnostics.empty())
+        {
+            out << SerializeJson(diagnostics, true) << std::endl;
+        }
     }
 
     void Reporter::WriteJson(const ::Json::Value& value, bool prettyPrint)
     {
-        ::Json::StreamWriterBuilder writer;
-        writer["indentation"] = prettyPrint ? "  " : "";
-        writer["enableYAMLCompatibility"] = prettyPrint;
-        writer["commentStyle"] = "None";
-        writer["emitUTF8"] = true;
-
-        const auto serialized = ::Json::writeString(writer, value);
+        const auto serialized = SerializeJson(value, prettyPrint);
         if (prettyPrint && m_channel == Channel::Json && m_consoleStreams &&
             m_style != VisualStyle::NoVT && ConsoleModeRestore::Instance().IsVTEnabled())
         {

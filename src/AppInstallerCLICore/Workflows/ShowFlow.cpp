@@ -209,7 +209,7 @@ namespace AppInstaller::CLI::Workflow
         {
             if (!context.Get<Execution::Data::Installer>())
             {
-                context.Reporter.Warn() << Resource::String::NoApplicableInstallers << '\n';
+                context.Reporter.ReportWarning(Resource::String::NoApplicableInstallers);
             }
             context.Reporter.WriteJson(GetManifestJson(context));
             return;

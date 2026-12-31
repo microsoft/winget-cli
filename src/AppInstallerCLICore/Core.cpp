@@ -241,6 +241,11 @@ namespace AppInstaller::CLI
 
         // The root command is our fallback in the event of very bad or very little input
         std::unique_ptr<Command> command = std::make_unique<RootCommand>();
+        auto finish = [&](HRESULT result)
+        {
+            context.Reporter.WriteJsonDiagnostics(std::cerr, result);
+            return result;
+        };
 
         try
         {
@@ -272,14 +277,15 @@ namespace AppInstaller::CLI
             // Parsing can fail after --json but before UpdateForArgs selects the output channel.
             if (context.Args.Contains(Execution::Args::Type::JsonOutput))
             {
-                std::cerr << ce.Message() << '\n';
+                context.Reporter.SetJsonOutput();
+                context.Reporter.Error() << ce.Message();
             }
             else
             {
                 command->OutputHelp(context.Reporter, &ce);
             }
             AICLI_LOG(CLI, Error, << "Error encountered parsing command line: " << ce.Message());
-            return APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS;
+            return finish(APPINSTALLER_CLI_ERROR_INVALID_CL_ARGUMENTS);
         }
         catch (const Settings::GroupPolicyException& e)
         {
@@ -287,14 +293,14 @@ namespace AppInstaller::CLI
             auto policy = Settings::TogglePolicy::GetPolicy(e.Policy());
             AICLI_LOG(CLI, Error, << "Operation blocked by Group Policy: " << policy.RegValueName());
             context.Reporter.Error() << Resource::String::DisabledByGroupPolicy(policy.PolicyName()) << std::endl;
-            return APPINSTALLER_CLI_ERROR_BLOCKED_BY_POLICY;
+            return finish(APPINSTALLER_CLI_ERROR_BLOCKED_BY_POLICY);
         }
         catch (...)
         {
-            return Workflow::HandleException(context, std::current_exception());
+            return finish(Workflow::HandleException(context, std::current_exception()));
         }
 
-        return Execute(context, command);
+        return finish(Execute(context, command));
     }
     // End of the line exceptions that are not ever expected.
     // Telemetry cannot be reliable beyond this point, so don't let these happen.

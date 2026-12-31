@@ -1,7 +1,7 @@
 ---
 author: Kaj Kowalski @kjanat
 created on: 2026-12-28
-last updated: 2026-12-30
+last updated: 2026-12-31
 issue id: 184
 ---
 
@@ -11,7 +11,7 @@ For [#184](https://github.com/microsoft/winget-cli/issues/184)
 
 ## Abstract
 
-Add `--json` (short form `-j`) to six query commands. Each command writes one JSON value to standard output with two-space indentation. Warnings and errors go to standard error. WinGet omits empty optional strings.
+Add `--json` (short form `-j`) to six query commands. Each command writes one JSON value to standard output with two-space indentation. WinGet writes warnings and errors as a separate JSON object to standard error. WinGet omits empty optional strings.
 
 ## Inspiration
 
@@ -31,7 +31,9 @@ Use the existing command parser, query workflows, and JSON channel in the report
 | `source list`                            | An array of sources with `Name`, `Argument`, `Type`, `Identifier`, `TrustLevel`, `Explicit` and `Priority`. `TrustLevel` is an array of flags.                                               |
 | `features`                               | An array with `Name`, `Enabled`, `Property` and `Link`.                                                                                                                                      |
 
-The `list` and `upgrade` commands include `Source`, `AvailableVersion` and `InstalledArchitecture` when known. Architecture names use lowercase, such as `x64` and `arm64`.
+For `list` and `upgrade`, `InstalledSource` names the last recorded installation source when known. `UpgradeSource` identifies the source of the selected `AvailableVersion`. WinGet includes `InstalledArchitecture` when known, using lowercase names such as `x64` and `arm64`.
+
+Each installed item has an `AvailablePackages` array. Each match includes its `Id`, its `Source` when known and a `Versions` array. Each version has a `Version` and an optional `Channel`. This list can include versions that the current channel or pin rules exclude from an upgrade.
 
 For each source, `Data` contains the source's extra data as a string when present. `Updated` gives the last update time in UTC. WinGet omits it for sources that have never updated.
 
@@ -63,7 +65,12 @@ The output omits authentication arguments and request headers. Treat package met
 
 ### Reliability
 
-Check the process exit code before consuming results. A failed operation may produce no JSON. A successful query with no items returns an empty array. Warnings about partial results go to standard error.
+Read standard output and standard error separately. A clean query leaves standard error empty. Otherwise, standard error contains one JSON object with one or both of these properties.
+
+- `Warnings` lists messages in order. Each entry has a localized `Message` and, when available, a resource identifier in `Code` and the affected `Source`.
+- `Error` contains a localized `Message` and the signed 32-bit `HResult` for the invocation.
+
+Check the process exit code even when standard output contains a result. A search with no matches writes `[]` and reports the failure on standard error. A failed package lookup with `show` leaves standard output empty.
 
 ### Compatibility
 

@@ -67,6 +67,10 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **--installer-type**             |        Select the installer type
 | **--skip-dependencies**          |        Skips processing package dependencies and Windows features                                                           |
 
+### JSON output
+
+Run `winget upgrade -j` to list upgrades. `UpgradeSource` identifies the source of `AvailableVersion`. The [installed package fields](list.md#json-output) include the installation source and other available versions.
+
 ### Example queries
 
 The following example upgrades a specific version of an application.
