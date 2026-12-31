@@ -64,7 +64,7 @@ TEST_CASE("DownloadFlow_PreservesTarFileExtensions", "[DownloadFlow][workflow][a
             REQUIRE_FALSE(context.IsTerminated());
             const auto& renamed = context.Get<Execution::Data::InstallerPath>();
             REQUIRE(std::filesystem::exists(renamed));
-            const std::string expectedName = (downloadOnly ? "Tar Installer_1.0.0_x64_exe" : "sample") + std::string{ extension };
+            const std::string expectedName = (downloadOnly ? "Tar Installer_1.0.0_X64_exe" : "sample") + std::string{ extension };
             REQUIRE(renamed.filename().u8string() == expectedName);
         }
     }
