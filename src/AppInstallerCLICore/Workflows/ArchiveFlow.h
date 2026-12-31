@@ -14,8 +14,11 @@ namespace AppInstaller::CLI::Workflow
     // Extracts the files from an archive
     // Required Args: None
     // Inputs: InstallerPath
-    // Outputs: None
+    // Outputs: ArchiveExtractionPath for tar installers
     void ExtractFilesFromArchive(Execution::Context& context);
+
+    // Removes the tar extraction directory if one was created, even after termination.
+    void CleanupArchiveExtraction(Execution::Context& context) noexcept;
 
     // Verifies that the NestedInstaller exists and sets the InstallerPath
     // Required Args: None

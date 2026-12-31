@@ -428,15 +428,7 @@ namespace AppInstaller::Archive
         // Never reuse a previous extraction directory. Only clean up a directory we created.
         auto destination = source.parent_path() / (L"extracted-" + Utility::CreateNewGuidNameWString());
         RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(destination));
-        auto removePartialExtraction = wil::scope_exit([&]
-        {
-            std::error_code error;
-            std::filesystem::remove_all(destination, error);
-            if (error)
-            {
-                AICLI_LOG(Core, Warning, << "Failed to remove partial tar extraction: " << error.message());
-            }
-        });
+        auto removePartialExtraction = wil::scope_exit([&] { RemoveExtractionDirectory(destination); });
         RETURN_IF_FAILED(RunTar(systemDirectory, L"-xkf " + QuoteTarPath(source) +
             L" --no-same-owner --no-same-permissions --no-acls --no-fflags --no-xattrs -C " + QuoteTarPath(destination), progress));
         extractedPath = std::move(destination);
@@ -444,6 +436,17 @@ namespace AppInstaller::Archive
         return S_OK;
     }
     CATCH_RETURN();
+
+    void RemoveExtractionDirectory(const std::filesystem::path& path) noexcept try
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+        if (error)
+        {
+            AICLI_LOG(Core, Warning, << "Failed to remove tar extraction directory " << path << ": " << error.message());
+        }
+    }
+    CATCH_LOG();
 
 #ifndef AICLI_DISABLE_TEST_HOOKS
     bool TestHook_ValidateTarListing(std::string_view listing)

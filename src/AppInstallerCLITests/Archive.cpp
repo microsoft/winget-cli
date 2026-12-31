@@ -5,6 +5,11 @@
 #include "TestHooks.h"
 #include "WorkflowCommon.h"
 #include <Workflows/ArchiveFlow.h>
+#include <Workflows/DownloadFlow.h>
+#include <Workflows/InstallFlow.h>
+#include <Workflows/PromptFlow.h>
+#include <Workflows/RepairFlow.h>
+#include <Workflows/ShellExecuteInstallerHandler.h>
 #include <winget/Archive.h>
 #include <winget/ManifestCommon.h>
 #include <array>
@@ -346,6 +351,102 @@ TEST_CASE("TarArchiveWorkflow_RetryUsesFreshDirectory", "[archive][workflow]")
     std::string line;
     REQUIRE(static_cast<bool>(std::getline(planted, line)));
     REQUIRE(line == "stale");
+}
+
+TEST_CASE("TarArchiveWorkflow_CleansUpAfterInstall", "[archive][workflow]")
+{
+    using namespace AppInstaller::CLI;
+    using namespace AppInstaller::Manifest;
+
+    enum class InstallResult { Success, VerificationFailure, InstallerFailure };
+    const auto result = GENERATE(InstallResult::Success, InstallResult::VerificationFailure, InstallResult::InstallerFailure);
+    TempDirectory tempDirectory("TarInstallCleanup");
+    const auto archive = tempDirectory.GetPath() / "test.tar.gz";
+    std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    ManifestInstaller installer;
+    installer.BaseInstallerType = InstallerTypeEnum::Tar;
+    installer.NestedInstallerType = InstallerTypeEnum::Exe;
+    installer.NestedInstallerFiles.emplace_back().RelativeFilePath = result == InstallResult::VerificationFailure ? "missing.exe" : "nested/setup file.txt";
+    context.Add<Execution::Data::Installer>(std::move(installer));
+    context.Add<Execution::Data::InstallerPath>(archive);
+    if (result != InstallResult::VerificationFailure)
+    {
+        context.Override({ Workflow::ExecuteInstallerForType(InstallerTypeEnum::Exe), [result](TestContext& installContext)
+            {
+                REQUIRE(std::filesystem::exists(installContext.Get<Execution::Data::InstallerPath>()));
+                if (result == InstallResult::InstallerFailure)
+                {
+                    installContext.Terminate(E_FAIL);
+                }
+            }, 1 });
+    }
+
+    context << Workflow::details::ArchiveInstall;
+
+    INFO(output.str());
+    const HRESULT expected = result == InstallResult::Success ? S_OK :
+        (result == InstallResult::VerificationFailure ? APPINSTALLER_CLI_ERROR_NESTEDINSTALLER_NOT_FOUND : E_FAIL);
+    REQUIRE(context.GetTerminationHR() == expected);
+    REQUIRE(context.Get<Execution::Data::ArchiveExtractionPath>().empty());
+    REQUIRE(context.Get<Execution::Data::InstallerPath>() == archive);
+    REQUIRE(std::distance(std::filesystem::directory_iterator(tempDirectory.GetPath()), std::filesystem::directory_iterator{}) == 1);
+}
+
+TEST_CASE("TarArchiveWorkflow_RepairsNestedExeAndCleansUp", "[archive][workflow]")
+{
+    using namespace AppInstaller::CLI;
+    using namespace AppInstaller::Manifest;
+    using AppInstaller::Repository::PackageVersionMetadata;
+
+    const bool repairFails = GENERATE(false, true);
+    TempDirectory tempDirectory("TarRepairCleanup");
+    const auto archive = tempDirectory.GetPath() / "test.tar.gz";
+    std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    context.Add<Execution::Data::InstalledPackageVersion>(TestPackageVersion::Make(
+        AppInstaller::Manifest::Manifest{}, TestPackageVersion::MetadataMap{ { PackageVersionMetadata::InstalledType, "Exe" } }));
+    ManifestInstaller installer;
+    installer.BaseInstallerType = InstallerTypeEnum::Tar;
+    installer.NestedInstallerType = InstallerTypeEnum::Exe;
+    installer.RepairBehavior = RepairBehaviorEnum::Installer;
+    installer.NestedInstallerFiles.emplace_back().RelativeFilePath = "nested/setup file.txt";
+    context.Add<Execution::Data::Installer>(std::move(installer));
+    context.Override({ Workflow::ShowInstallationDisclaimer, [](TestContext&) {}, 1 });
+    context.Override({ Workflow::ShowPromptsForSinglePackage(true), [](TestContext&) {}, 1 });
+    context.Override({ Workflow::DownloadInstaller, [&](TestContext& repairContext)
+        {
+            repairContext.Add<Execution::Data::InstallerPath>(archive);
+        }, 1 });
+    context.Override({ Workflow::GetInstallerArgs, [](TestContext&) {}, 1 });
+    context.Override({ Workflow::ShellExecuteInstallImpl, [repairFails](TestContext& repairContext)
+        {
+            const auto& extraction = repairContext.Get<Execution::Data::ArchiveExtractionPath>();
+            const auto& nestedInstaller = repairContext.Get<Execution::Data::InstallerPath>();
+            REQUIRE(nestedInstaller == extraction / "nested/setup file.txt");
+            REQUIRE(std::filesystem::exists(nestedInstaller));
+            if (repairFails)
+            {
+                repairContext.Terminate(E_FAIL);
+            }
+            else
+            {
+                repairContext.Add<Execution::Data::OperationReturnCode>(0);
+            }
+        }, 1 });
+
+    context << Workflow::RepairSinglePackage;
+
+    INFO(output.str());
+    REQUIRE(context.GetTerminationHR() == (repairFails ? E_FAIL : S_OK));
+    REQUIRE(context.Get<Execution::Data::ArchiveExtractionPath>().empty());
+    REQUIRE(std::distance(std::filesystem::directory_iterator(tempDirectory.GetPath()), std::filesystem::directory_iterator{}) == 1);
 }
 
 TEST_CASE("Extract_TarRejectsNonTarAndListingFailure", "[archive]")
