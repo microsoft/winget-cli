@@ -47,17 +47,30 @@ For ZIP packages, `Installer.Type` is `zip`. `NestedInstallerType` identifies th
 
 In an interactive console that supports color, WinGet pipes the result through `jq -C -b .` if it finds `jq.exe` on `PATH`. Redirected output stays plain JSON. Set `NO_COLOR=1` or use `--disable-interactivity` to skip jq.
 
-For example, `winget search -n 1 -j` can return this document.
+For example, `winget search --name Git -e -n 1 -s winget -j` returns one package even when several packages match the name.
 
 ```json
 {
   "$schema": "urn:winget:cli-output:1.31",
   "schemaVersion": "1.31",
   "command": "search",
-  "arguments": { "count": ["1"], "json": [] },
+  "arguments": {
+    "count": ["1"],
+    "exact": [],
+    "json": [],
+    "name": ["Git"],
+    "source": ["winget"]
+  },
   "result": {
     "packages": [
-      { "Id": "0-don.clippy", "Name": "Clippy", "Source": "winget", "Version": "1.7.20" }
+      {
+        "Id": "Git.Git",
+        "MatchField": "Name",
+        "MatchValue": "Git",
+        "Name": "Git",
+        "Source": "winget",
+        "Version": "2.56.1.2"
+      }
     ],
     "truncated": true
   },
