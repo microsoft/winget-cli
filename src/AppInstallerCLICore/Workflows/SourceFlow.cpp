@@ -6,6 +6,9 @@
 #include "PromptFlow.h"
 #include "TableOutput.h"
 #include "WorkflowBase.h"
+#include "JsonOutput.h"
+#include <json/json.h>
+#include <ctime>
 
 namespace AppInstaller::CLI::Workflow
 {
@@ -174,6 +177,42 @@ namespace AppInstaller::CLI::Workflow
     void ListSources(Execution::Context& context)
     {
         const std::vector<Repository::SourceDetails>& sources = context.Get<Data::SourceList>();
+
+        if (context.Args.Contains(Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+            for (const auto& source : sources)
+            {
+                Json::Value item{ Json::objectValue };
+                item["Name"] = source.Name;
+                AddOptionalJsonString(item, "Argument", source.Arg);
+                AddOptionalJsonString(item, "Type", source.Type);
+                AddOptionalJsonString(item, "Data", source.Data);
+                AddOptionalJsonString(item, "Identifier", source.Identifier);
+                if (source.LastUpdateTime != Utility::ConvertUnixEpochToSystemClock(0))
+                {
+                    const auto updated = std::chrono::system_clock::to_time_t(source.LastUpdateTime);
+                    std::tm utc{};
+                    char timestamp[sizeof("0000-00-00T00:00:00Z")];
+                    if (gmtime_s(&utc, &updated) == 0 && std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc))
+                    {
+                        item["Updated"] = timestamp;
+                    }
+                }
+
+                auto& trustLevels = item["TrustLevel"];
+                trustLevels = Json::arrayValue;
+                for (auto level : Repository::SourceTrustLevelFlagToList(source.TrustLevel))
+                {
+                    trustLevels.append(std::string{ level });
+                }
+                item["Explicit"] = source.Explicit;
+                item["Priority"] = source.Priority;
+                result.append(std::move(item));
+            }
+            context.Reporter.SetJsonResult("sources", std::move(result));
+            return;
+        }
 
         if (context.Args.Contains(Args::Type::SourceName))
         {

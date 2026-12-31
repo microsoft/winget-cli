@@ -91,6 +91,8 @@ the **list** sub-command enumerates the currently enabled sources. This sub-comm
 
 Usage: `winget source list [-n, --name] <name>`
 
+Use `winget source list -j` or `winget source list --json` to read `result.sources`. Add `--compact` for single-line JSON.
+
 ### list all
 
 The **list** sub-command by itself will reveal the complete list of supported sources. For example:

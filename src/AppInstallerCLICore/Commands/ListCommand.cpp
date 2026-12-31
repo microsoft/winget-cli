@@ -33,6 +33,7 @@ namespace AppInstaller::CLI
             Argument::ForType(Execution::Args::Type::IgnoreUnknown),
             Argument{ Execution::Args::Type::IncludePinned, Resource::String::IncludePinnedInListArgumentDescription, ArgumentType::Flag},
             Argument::ForType(Execution::Args::Type::ListDetails),
+            Argument::ForType(Execution::Args::Type::JsonOutput),
             Argument::ForType(Execution::Args::Type::Sort),
             Argument::ForType(Execution::Args::Type::SortAscending),
             Argument::ForType(Execution::Args::Type::SortDescending),

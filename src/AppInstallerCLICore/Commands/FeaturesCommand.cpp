@@ -3,12 +3,19 @@
 #include "pch.h"
 #include "FeaturesCommand.h"
 #include "TableOutput.h"
+#include "JsonOutput.h"
+#include <json/json.h>
 #include <winget/UserSettings.h>
 
 namespace AppInstaller::CLI
 {
     using namespace Utility::literals;
     using namespace AppInstaller::Settings;
+
+    std::vector<Argument> FeaturesCommand::GetArguments() const
+    {
+        return { Argument::ForType(Execution::Args::Type::JsonOutput) };
+    }
 
     Resource::LocString FeaturesCommand::ShortDescription() const
     {
@@ -27,6 +34,31 @@ namespace AppInstaller::CLI
 
     void FeaturesCommand::ExecuteInternal(Execution::Context& context) const
     {
+        if (context.Args.Contains(Execution::Args::Type::JsonOutput))
+        {
+            Json::Value result{ Json::arrayValue };
+#ifdef WINGET_DISABLE_EXPERIMENTAL_FEATURES
+            context.Reporter.ReportWarning(Resource::String::FeaturesMessageDisabledByBuild);
+#else
+            if (!GroupPolicies().IsEnabled(TogglePolicy::Policy::ExperimentalFeatures) ||
+                !GroupPolicies().IsEnabled(TogglePolicy::Policy::Settings))
+            {
+                context.Reporter.ReportWarning(Resource::String::FeaturesMessageDisabledByPolicy);
+            }
+            for (const auto& feature : ExperimentalFeature::GetAllFeatures())
+            {
+                Json::Value item{ Json::objectValue };
+                item["Name"] = std::string{ feature.Name() };
+                item["Enabled"] = ExperimentalFeature::IsEnabled(feature.GetFeature());
+                AddOptionalJsonString(item, "Property", feature.JsonName());
+                AddOptionalJsonString(item, "Link", feature.Link());
+                result.append(std::move(item));
+            }
+#endif
+            context.Reporter.SetJsonResult("features", std::move(result));
+            return;
+        }
+
 #ifdef WINGET_DISABLE_EXPERIMENTAL_FEATURES
         context.Reporter.Info() << Resource::String::FeaturesMessageDisabledByBuild << std::endl;
 #else

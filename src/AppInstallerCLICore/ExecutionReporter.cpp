@@ -2,8 +2,14 @@
 // Licensed under the MIT License.
 #include "pch.h"
 #include "ExecutionReporter.h"
+#include "JsonOutput.h"
+#include "ExecutionArgs.h"
 #include <AppInstallerErrors.h>
+#include <AppInstallerStrings.h>
 #include <charconv>
+#include <deque>
+#include <sstream>
+#include <json/json.h>
 #include <limits>
 
 
@@ -108,6 +114,7 @@ namespace AppInstaller::CLI::Execution
         m_consoleStreams = other.m_consoleStreams;
 
         SetChannel(other.m_channel);
+        m_diagnostics = other.m_diagnostics;
 
         if (other.m_style.has_value())
         {
@@ -127,12 +134,52 @@ namespace AppInstaller::CLI::Execution
         }
     }
 
-    OutputStream Reporter::GetOutputStream(Level level)
+    struct Reporter::JsonDiagnostics
+    {
+        struct Message
+        {
+            std::ostringstream Text;
+            BaseStream Stream{ Text, true, false };
+        };
+
+        struct Warning : Message
+        {
+            std::string Code;
+            std::string Source;
+        };
+
+        // OutputStream holds a reference to its BaseStream across subsequent warnings.
+        std::deque<Warning> Warnings;
+        Message Error;
+        ::Json::Value Arguments;
+        ::Json::Value Result;
+        bool Compact = false;
+        bool Truncated = false;
+    };
+
+    void Reporter::ReportSourceWarning(Resource::StringId id, std::string_view source)
+    {
+        GetOutputStream(Level::Warning, id, source) << id(Utility::LocIndView{ source }) << std::endl;
+    }
+
+    OutputStream Reporter::GetOutputStream(Level level, Resource::StringId id, std::string_view source)
     {
         // If the level is not enabled, return a default stream which is disabled
         if (WI_AreAllFlagsClear(m_enabledLevels, level))
         {
             return OutputStream(*m_out, false, false);
+        }
+
+        if (m_diagnostics && level == Level::Error)
+        {
+            return OutputStream(m_diagnostics->Error.Stream, true, false);
+        }
+        if (m_diagnostics && level == Level::Warning)
+        {
+            auto& warning = m_diagnostics->Warnings.emplace_back();
+            warning.Code = Utility::ConvertToUTF8(id);
+            warning.Source = source;
+            return OutputStream(warning.Stream, true, false);
         }
 
         OutputStream result = GetBasicOutputStream();
@@ -166,6 +213,7 @@ namespace AppInstaller::CLI::Execution
     void Reporter::SetChannel(Channel channel)
     {
         m_channel = channel;
+        m_diagnostics.reset();
 
         if (m_channel != Channel::Output)
         {
@@ -173,6 +221,112 @@ namespace AppInstaller::CLI::Execution
             m_spinner.reset();
             m_progressBar.reset();
         }
+    }
+
+    void Reporter::SetJsonOutput(const Args& args)
+    {
+        if (!m_diagnostics)
+        {
+            SetChannel(Channel::Json);
+            m_diagnostics = std::make_shared<JsonDiagnostics>();
+            m_diagnostics->Arguments = GetJsonArguments(args);
+            m_diagnostics->Compact = args.Contains(Args::Type::JsonCompact);
+        }
+    }
+
+    namespace
+    {
+        std::string SerializeJson(const ::Json::Value& value, bool prettyPrint)
+        {
+            ::Json::StreamWriterBuilder writer;
+            writer["indentation"] = prettyPrint ? "  " : "";
+            writer["enableYAMLCompatibility"] = prettyPrint;
+            writer["commentStyle"] = "None";
+            writer["emitUTF8"] = true;
+            return ::Json::writeString(writer, value);
+        }
+    }
+
+    void Reporter::SetJsonResult(const char* key, ::Json::Value value)
+    {
+        m_diagnostics->Result[key] = std::move(value);
+    }
+
+    void Reporter::ReportSearchTruncation()
+    {
+        if (m_diagnostics && !m_diagnostics->Truncated)
+        {
+            m_diagnostics->Truncated = true;
+            ReportWarning(Resource::String::SearchTruncated);
+        }
+    }
+
+    void Reporter::CompleteJsonOutput(std::string_view command, HRESULT result)
+    {
+        if (!m_diagnostics)
+        {
+            return;
+        }
+
+        if (command.substr(0, 5) == "root:")
+        {
+            command.remove_prefix(5);
+        }
+        std::string name{ command };
+        std::replace(name.begin(), name.end(), ':', ' ');
+
+        ::Json::Value document{ ::Json::objectValue };
+        document["$schema"] = "urn:winget:cli-output:" + std::string{ JsonSchemaVersion };
+        document["schemaVersion"] = std::string{ JsonSchemaVersion };
+        document["command"] = name;
+        document["arguments"] = std::move(m_diagnostics->Arguments);
+        auto& data = document["result"];
+        data = std::move(m_diagnostics->Result);
+        if (data.isMember("packages") || m_diagnostics->Truncated)
+        {
+            data["truncated"] = m_diagnostics->Truncated;
+        }
+
+        auto& warnings = document["warnings"];
+        warnings = ::Json::arrayValue;
+        for (const auto& warning : m_diagnostics->Warnings)
+        {
+            auto message = Utility::Trim(warning.Text.str());
+            if (!message.empty())
+            {
+                ::Json::Value item{ ::Json::objectValue };
+                item["message"] = std::move(message);
+                item["code"] = warning.Code.empty() ? "Warning" : warning.Code;
+                AddOptionalJsonString(item, "source", warning.Source);
+                warnings.append(std::move(item));
+            }
+        }
+
+        auto& error = document["error"];
+        if (FAILED(result))
+        {
+            auto message = Utility::Trim(m_diagnostics->Error.Text.str());
+            error["hresult"] = static_cast<::Json::Int>(result);
+            error["message"] = message.empty() ? GetUserPresentableMessage(result) : std::move(message);
+        }
+
+        WriteJson(document, !m_diagnostics->Compact);
+    }
+
+    void Reporter::WriteJson(const ::Json::Value& value, bool prettyPrint)
+    {
+        const auto serialized = SerializeJson(value, prettyPrint);
+        if (prettyPrint && m_channel == Channel::Json && m_consoleStreams &&
+            m_style != VisualStyle::NoVT && ConsoleModeRestore::Instance().IsVTEnabled())
+        {
+            if (auto colored = TryFormatJsonWithJq(serialized))
+            {
+                Json() << *colored << std::flush;
+                return;
+            }
+        }
+
+        Json() << serialized << '\n' << std::flush;
     }
 
     void Reporter::SetStyle(VisualStyle style)

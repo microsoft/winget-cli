@@ -328,10 +328,6 @@ namespace AppInstaller::CLI
 
     void DscCommandBase::WriteJsonOutputLine(Execution::Context& context, const Json::Value& value) const
     {
-        Json::StreamWriterBuilder writerBuilder;
-        writerBuilder.settings_["indentation"] = "";
-        writerBuilder.settings_["commentStyle"] = "None";
-        writerBuilder.settings_["emitUTF8"] = true;
-        context.Reporter.Json() << Json::writeString(writerBuilder, value) << std::endl;
+        context.Reporter.WriteJson(value, /* prettyPrint */ false);
     }
 }

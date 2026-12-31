@@ -49,6 +49,12 @@ namespace TestCommon
             return LocIndString{ VersionManifest.Version };
         case PackageVersionProperty::Channel:
             return LocIndString{ VersionManifest.Channel };
+        case PackageVersionProperty::SourceName:
+            if (auto source = Source.lock())
+            {
+                return LocIndString{ source->GetDetails().Name };
+            }
+            return {};
         case PackageVersionProperty::SourceIdentifier:
             return LocIndString{ Source.lock()->GetIdentifier() };
         case PackageVersionProperty::Publisher:

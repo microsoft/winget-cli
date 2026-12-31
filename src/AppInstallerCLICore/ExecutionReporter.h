@@ -8,6 +8,7 @@
 #include <AppInstallerProgress.h>
 #include <winget/LocIndependent.h>
 
+#include <json/forwards.h>
 #include <wil/resource.h>
 
 #include <atomic>
@@ -18,10 +19,13 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 
 
 namespace AppInstaller::CLI::Execution
 {
+    struct Args;
+
 #define WINGET_OSTREAM_FORMAT_HRESULT(hr) "0x" << Logging::SetHRFormat << hr
 
     // One of the options available to the users when prompting for something.
@@ -87,17 +91,30 @@ namespace AppInstaller::CLI::Execution
         // Get a stream for warning output.
         OutputStream Warn() { return GetOutputStream(Level::Warning); }
 
+        template <typename... T>
+        void ReportWarning(Resource::StringId id, T... args)
+        {
+            GetOutputStream(Level::Warning, id) << id(args...) << std::endl;
+        }
+
+        void ReportSourceWarning(Resource::StringId id, std::string_view source);
+
         // Get a stream for error output.
         OutputStream Error() { return GetOutputStream(Level::Error); }
 
         // Get a stream for outputting completion words.
         OutputStream Completion() { return OutputStream(*m_out, m_channel == Channel::Completion, false); }
 
-        // Get a stream for outputting completion words.
+        // Write the document once the command's final HRESULT is known.
+        void SetJsonOutput(const Args& args);
+        void SetJsonResult(const char* key, ::Json::Value value);
+        void ReportSearchTruncation();
+        void CompleteJsonOutput(std::string_view command, HRESULT result);
+        void WriteJson(const ::Json::Value& value, bool prettyPrint = true);
         OutputStream Json() { return OutputStream(*m_out, m_channel == Channel::Json, false); }
 
         // Gets a stream for output of the given level.
-        OutputStream GetOutputStream(Level level);
+        OutputStream GetOutputStream(Level level, Resource::StringId id = Resource::StringId::Empty(), std::string_view source = {});
 
         void EmptyLine() { GetBasicOutputStream() << std::endl; }
 
@@ -220,6 +237,8 @@ namespace AppInstaller::CLI::Execution
 
         Channel m_channel = Channel::Output;
         std::shared_ptr<BaseStream> m_out;
+        struct JsonDiagnostics;
+        std::shared_ptr<JsonDiagnostics> m_diagnostics;
         std::istream& m_in;
         std::optional<AppInstaller::Settings::VisualStyle> m_style;
         std::unique_ptr<IIndefiniteSpinner> m_spinner;

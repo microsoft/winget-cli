@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:winget:cli-output:1.31",
+  "title": "WinGet JSON query output",
+  "type": "object",
+  "required": ["$schema", "schemaVersion", "command", "arguments", "result", "warnings", "error"],
+  "properties": {
+    "$schema": { "const": "urn:winget:cli-output:1.31" },
+    "schemaVersion": { "const": "1.31" },
+    "command": { "type": "string", "minLength": 1 },
+    "arguments": {
+      "type": "object",
+      "required": ["json"],
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "result": {
+      "type": ["object", "null"],
+      "properties": {
+        "truncated": { "type": "boolean" },
+        "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } },
+        "package": { "$ref": "#/$defs/package" },
+        "versions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/version", "required": ["Id"] }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["Name", "Explicit", "Priority", "TrustLevel"],
+            "properties": {
+              "Name": { "type": "string" },
+              "Explicit": { "type": "boolean" },
+              "Priority": { "type": "integer" },
+              "TrustLevel": { "type": "array", "items": { "type": "string" } },
+              "Updated": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["Name", "Enabled"],
+            "properties": {
+              "Name": { "type": "string" },
+              "Enabled": { "type": "boolean" }
+            }
+          }
+        }
+      },
+      "dependentRequired": { "packages": ["truncated"] }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" },
+          "source": { "type": "string" }
+        }
+      }
+    },
+    "error": {
+      "type": ["object", "null"],
+      "required": ["hresult", "message"],
+      "properties": {
+        "hresult": { "type": "integer", "minimum": -2147483648, "maximum": -1 },
+        "message": { "type": "string" }
+      }
+    }
+  },
+  "if": { "properties": { "error": { "type": "null" } } },
+  "then": {
+    "properties": {
+      "result": {
+        "type": "object",
+        "oneOf": [
+          { "required": ["packages"] },
+          { "required": ["package"] },
+          { "required": ["versions"] },
+          { "required": ["sources"] },
+          { "required": ["features"] }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": ["Version"],
+      "properties": {
+        "Id": { "type": "string" },
+        "Version": { "type": "string" },
+        "Channel": { "type": "string" }
+      }
+    },
+    "package": {
+      "type": "object",
+      "required": ["Id", "Name"],
+      "properties": {
+        "Id": { "type": "string" },
+        "Name": { "type": "string" },
+        "Version": { "type": "string" },
+        "InstalledVersion": { "type": "string" },
+        "InstalledSource": { "type": "string" },
+        "IsUpdateAvailable": { "type": "boolean" },
+        "AvailableVersion": { "type": "string" },
+        "UpgradeId": { "type": "string" },
+        "UpgradeSource": { "type": "string" },
+        "UpgradeChannel": { "type": "string" },
+        "AvailablePackages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["Id", "Versions"],
+            "properties": {
+              "Id": { "type": "string" },
+              "Source": { "type": "string" },
+              "Versions": { "type": ["array", "null"], "items": { "$ref": "#/$defs/version" } }
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "InstalledVersion": ["AvailablePackages", "IsUpdateAvailable"],
+        "AvailableVersion": ["UpgradeId"]
+      }
+    }
+  }
+}

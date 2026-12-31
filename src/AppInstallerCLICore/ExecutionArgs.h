@@ -198,6 +198,9 @@ namespace AppInstaller::CLI::Execution
             // Used for demonstration purposes
             ExperimentalArg,
 
+            JsonOutput,
+            JsonCompact,
+
             // This should always be at the end
             Max
         };

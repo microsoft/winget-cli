@@ -337,6 +337,7 @@
     <ClInclude Include="ExecutionProgress.h" />
     <ClInclude Include="ExecutionReporter.h" />
     <ClInclude Include="Invocation.h" />
+    <ClInclude Include="JsonOutput.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="PortableInstaller.h" />
     <ClInclude Include="Public\AppInstallerCLICore.h" />
@@ -432,6 +433,7 @@
     <ClCompile Include="ExecutionContext.cpp" />
     <ClCompile Include="ExecutionProgress.cpp" />
     <ClCompile Include="ExecutionReporter.cpp" />
+    <ClCompile Include="JsonOutput.cpp" />
     <ClCompile Include="TableOutput.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>

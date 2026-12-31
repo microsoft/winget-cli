@@ -68,6 +68,9 @@
     <ClInclude Include="Workflows\ShowFlow.h">
       <Filter>Workflows</Filter>
     </ClInclude>
+    <ClInclude Include="JsonOutput.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ExecutionReporter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -344,6 +347,9 @@
       <Filter>Workflows</Filter>
     </ClCompile>
     <ClCompile Include="ExecutionReporter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="JsonOutput.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="TableOutput.cpp">

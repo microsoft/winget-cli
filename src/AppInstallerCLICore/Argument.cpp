@@ -192,6 +192,11 @@ namespace AppInstaller::CLI
         case Execution::Args::Type::ListDetails:
             return { type, "details"_liv };
 
+        case Execution::Args::Type::JsonOutput:
+            return { type, "json"_liv, 'j' };
+        case Execution::Args::Type::JsonCompact:
+            return { type, "compact"_liv };
+
         // Package table sorting
         case Execution::Args::Type::Sort:
             return { type, "sort"_liv };
@@ -525,6 +530,10 @@ namespace AppInstaller::CLI
             return Argument{ type, Resource::String::FontDetailsArgumentDescription, ArgumentType::Flag, false };
         case Args::Type::Correlation:
             return Argument{ type, Resource::String::CorrelationArgumentDescription, ArgumentType::Standard, Argument::Visibility::Hidden };
+        case Args::Type::JsonCompact:
+            return Argument{ type, Resource::String::JsonCompactArgumentDescription, ArgumentType::Flag };
+        case Args::Type::JsonOutput:
+            return Argument{ type, Resource::String::JsonOutputArgumentDescription, ArgumentType::Flag };
         case Args::Type::ListDetails:
             return Argument{ type, Resource::String::ListDetailsArgumentDescription, ArgumentType::Flag, Argument::Visibility::Help };
         default:
@@ -534,6 +543,12 @@ namespace AppInstaller::CLI
 
     void Argument::GetCommon(std::vector<Argument>& args)
     {
+        auto json = std::find_if(args.begin(), args.end(), [](const Argument& arg) { return arg.ExecArgType() == Args::Type::JsonOutput; });
+        if (json != args.end())
+        {
+            args.insert(std::next(json), ForType(Args::Type::JsonCompact));
+        }
+
         args.push_back(ForType(Args::Type::Help));
         args.push_back(ForType(Args::Type::Wait));
         args.push_back(ForType(Args::Type::OpenLogs));

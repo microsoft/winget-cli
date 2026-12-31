@@ -40,6 +40,8 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **--override**                    | A string that will be passed directly to the installer.                                                                     |
 | **-l, --location**                | Location to upgrade to (if supported).                                                                                     |
 | **--force**                       | When a hash mismatch is discovered will ignore the error and attempt to install the package.                                |
+| **-j, --json** | List available upgrades in JSON format. |
+| **--compact** | Write JSON on one line. Requires **--json**. |
 | **--all**                         | Updates all available packages to the latest application.                                                                  |
 | **--include-unknown**            | Attempt to upgrade a package even if the package's current version is unknown.                                              |
 | **--ignore-unknown**             | Suppress notices about skipped packages with unknown versions. Available when listing upgrades or using `--all`; cannot be combined with `--include-unknown`. |
@@ -65,6 +67,10 @@ The options allow you to customize the upgrade experience to meet your needs.
 | **--descending, --desc**         | Sort displayed packages in descending order.                                                                                  |
 | **--installer-type**             |        Select the installer type
 | **--skip-dependencies**          |        Skips processing package dependencies and Windows features                                                           |
+
+### JSON output
+
+Run `winget upgrade -j` to list candidates in `result.packages`. Use `UpgradeId` and `UpgradeSource` to identify the package that supplies `AvailableVersion`. See [installed package fields](list.md#json-output).
 
 ### Example queries
 

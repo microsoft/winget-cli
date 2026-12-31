@@ -75,6 +75,7 @@ namespace AppInstaller::CLI
             Argument{ Args::Type::IncludePinned, Resource::String::IncludePinnedArgumentDescription, ArgumentType::Flag},
             Argument::ForType(Args::Type::UninstallPrevious),
             Argument::ForType(Args::Type::Force),
+            Argument::ForType(Args::Type::JsonOutput),      // -j
             Argument::ForType(Args::Type::Sort),
             Argument::ForType(Args::Type::SortAscending),
             Argument::ForType(Args::Type::SortDescending),
@@ -144,6 +145,11 @@ namespace AppInstaller::CLI
 
         if (!ShouldListUpgrade(execArgs, argCategories))
         {
+            if (execArgs.Contains(Args::Type::JsonOutput))
+            {
+                throw CommandException(Resource::String::JsonUpgradeListingOnly);
+            }
+
             Argument::ValidateArgumentDependency(execArgs, Args::Type::IgnoreUnknown, Args::Type::All);
         }
 
