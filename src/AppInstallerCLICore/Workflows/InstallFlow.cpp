@@ -270,19 +270,21 @@ namespace AppInstaller::CLI::Workflow
             const auto& installer = context.Get<Execution::Data::Installer>().value();
             const bool isTar = installer.BaseInstallerType == InstallerTypeEnum::Tar;
             auto archivePath = isTar ? context.Get<Execution::Data::InstallerPath>() : std::filesystem::path{};
-            auto cleanupExtraction = wil::scope_exit([&] { CleanupArchiveExtraction(context); });
+            auto cleanupExtraction = wil::scope_exit([&]
+            {
+                if (isTar)
+                {
+                    CleanupArchiveExtraction(context);
+                    // Leave InstallerPath pointing to the downloaded tar even if the nested workflow throws.
+                    context.Get<Execution::Data::InstallerPath>() = std::move(archivePath);
+                }
+            });
 
             context <<
                 ScanArchiveFromLocalManifest <<
                 ExtractFilesFromArchive <<
                 VerifyAndSetNestedInstaller <<
                 ExecuteInstallerForType(installer.NestedInstallerType);
-
-            // Let RemoveInstaller act on the downloaded tar, not the extracted installer.
-            if (isTar)
-            {
-                context.Get<Execution::Data::InstallerPath>() = std::move(archivePath);
-            }
         }
 
         // Runs the flow for installing a font package.

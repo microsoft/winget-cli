@@ -279,6 +279,7 @@ TEST_CASE("Extract_TarArchive", "[archive]")
     }
 
     REQUIRE(SUCCEEDED(TryExtractTarArchive(archive, destination)));
+    REQUIRE(destination.filename().native().size() <= 12);
     std::ifstream payload{ destination / "nested/setup file.txt" };
     std::string line;
     REQUIRE(static_cast<bool>(std::getline(payload, line)));
@@ -358,11 +359,14 @@ TEST_CASE("TarArchiveWorkflow_CleansUpAfterInstall", "[archive][workflow]")
     using namespace AppInstaller::CLI;
     using namespace AppInstaller::Manifest;
 
-    enum class InstallResult { Success, VerificationFailure, InstallerFailure };
-    const auto result = GENERATE(InstallResult::Success, InstallResult::VerificationFailure, InstallResult::InstallerFailure);
+    enum class InstallResult { Success, VerificationFailure, InstallerFailure, InstallerException };
+    const auto result = GENERATE(InstallResult::Success, InstallResult::VerificationFailure, InstallResult::InstallerFailure, InstallResult::InstallerException);
     TempDirectory tempDirectory("TarInstallCleanup");
     const auto archive = tempDirectory.GetPath() / "test.tar.gz";
     std::ofstream{ archive, std::ios::binary }.write(reinterpret_cast<const char*>(s_TarGzip), sizeof(s_TarGzip));
+    const auto unrelatedDirectory = tempDirectory.GetPath() / "tar-00000000";
+    std::filesystem::create_directory(unrelatedDirectory);
+    std::ofstream{ unrelatedDirectory / "keep.txt" } << "keep";
 
     std::ostringstream output;
     TestContext context{ output, std::cin };
@@ -383,18 +387,31 @@ TEST_CASE("TarArchiveWorkflow_CleansUpAfterInstall", "[archive][workflow]")
                 {
                     installContext.Terminate(E_FAIL);
                 }
+                else if (result == InstallResult::InstallerException)
+                {
+                    THROW_HR(E_FAIL);
+                }
             }, 1 });
     }
 
-    context << Workflow::details::ArchiveInstall;
+    if (result == InstallResult::InstallerException)
+    {
+        REQUIRE_THROWS_AS(context << Workflow::details::ArchiveInstall, wil::ResultException);
+    }
+    else
+    {
+        context << Workflow::details::ArchiveInstall;
+        INFO(output.str());
+        const HRESULT expected = result == InstallResult::Success ? S_OK :
+            (result == InstallResult::VerificationFailure ? APPINSTALLER_CLI_ERROR_NESTEDINSTALLER_NOT_FOUND : E_FAIL);
+        REQUIRE(context.GetTerminationHR() == expected);
+    }
 
-    INFO(output.str());
-    const HRESULT expected = result == InstallResult::Success ? S_OK :
-        (result == InstallResult::VerificationFailure ? APPINSTALLER_CLI_ERROR_NESTEDINSTALLER_NOT_FOUND : E_FAIL);
-    REQUIRE(context.GetTerminationHR() == expected);
     REQUIRE(context.Get<Execution::Data::ArchiveExtractionPath>().empty());
     REQUIRE(context.Get<Execution::Data::InstallerPath>() == archive);
-    REQUIRE(std::distance(std::filesystem::directory_iterator(tempDirectory.GetPath()), std::filesystem::directory_iterator{}) == 1);
+    REQUIRE(std::filesystem::exists(archive));
+    REQUIRE(std::filesystem::exists(unrelatedDirectory / "keep.txt"));
+    REQUIRE(std::distance(std::filesystem::directory_iterator(tempDirectory.GetPath()), std::filesystem::directory_iterator{}) == 2);
 }
 
 TEST_CASE("TarArchiveWorkflow_RepairsNestedExeAndCleansUp", "[archive][workflow]")

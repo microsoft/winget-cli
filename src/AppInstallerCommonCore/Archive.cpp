@@ -425,9 +425,21 @@ namespace AppInstaller::Archive
         TarListing listing{ compression };
         // Override owner names because bsdtar prints them verbatim in verbose mode.
         RETURN_IF_FAILED(RunTar(systemDirectory, L"-tvvv --uid 0 --gid 0 -f " + QuoteTarPath(source), progress, &listing));
-        // Never reuse a previous extraction directory. Only clean up a directory we created.
-        auto destination = source.parent_path() / (L"extracted-" + Utility::CreateNewGuidNameWString());
-        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(destination));
+        // Keep the directory name short for deeply nested installers. Claim it atomically so
+        // even a short GUID collision cannot reuse (or clean up) an existing directory.
+        constexpr int maxAttempts = 8;
+        std::filesystem::path destination;
+        for (int attempt = 1; attempt <= maxAttempts; ++attempt)
+        {
+            destination = source.parent_path() / (L"tar-" + Utility::CreateNewGuidNameWString().substr(0, 8));
+            if (CreateDirectoryW(destination.c_str(), nullptr))
+            {
+                break;
+            }
+
+            const auto error = GetLastError();
+            RETURN_HR_IF(HRESULT_FROM_WIN32(error), error != ERROR_ALREADY_EXISTS || attempt == maxAttempts);
+        }
         auto removePartialExtraction = wil::scope_exit([&] { RemoveExtractionDirectory(destination); });
         RETURN_IF_FAILED(RunTar(systemDirectory, L"-xkf " + QuoteTarPath(source) +
             L" --no-same-owner --no-same-permissions --no-acls --no-fflags --no-xattrs -C " + QuoteTarPath(destination), progress));
