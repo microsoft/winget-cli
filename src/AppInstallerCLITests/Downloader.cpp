@@ -1019,6 +1019,30 @@ TEST_CASE("HttpStream_UsesConfiguredProxy", "[HttpStream]")
     REQUIRE(buffer == content);
 }
 
+TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    LoopbackHttpServer proxy([](const LoopbackHttpServer::Request& request)
+        {
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+            }
+
+            // Close the connection after sending only half of the content
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\nConnection: close\r\n\r\n01234"s;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+    std::string buffer(10, '\0');
+    ULONG read = 0;
+    REQUIRE(FAILED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+}
+
 TEST_CASE("CacheControl", "[Downloader]")
 {
     SECTION("Empty")

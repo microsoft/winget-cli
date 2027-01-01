@@ -184,9 +184,24 @@ namespace AppInstaller::Utility::HttpStream
                 THROW_IF_WIN32_BOOL_FALSE(HttpQueryInfoW(
                     httpRequest.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &statusSize, nullptr));
 
+                IBuffer body = ReadResponseBody(httpRequest.get());
+
+                // A connection that is closed early can look like the end of the body, so check that all of it arrived.
+                // The response to a HEAD request has a length but never a body.
+                if (request.Method().Method() != L"HEAD"sv)
+                {
+                    ULONGLONG contentLength = 0;
+                    DWORD contentLengthSize = sizeof(contentLength);
+                    if (HttpQueryInfoW(
+                        httpRequest.get(), HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &contentLength, &contentLengthSize, nullptr))
+                    {
+                        THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, body.Length() != contentLength);
+                    }
+                }
+
                 HttpResponseMessage response{ static_cast<HttpStatusCode>(status) };
                 response.RequestMessage(request);
-                response.Content(HttpBufferContent{ ReadResponseBody(httpRequest.get()) });
+                response.Content(HttpBufferContent{ body });
                 CopyResponseHeaders(httpRequest.get(), response);
 
                 return response;
