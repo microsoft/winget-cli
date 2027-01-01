@@ -28,7 +28,7 @@ original run.
 ### Example 1: Remove a selected history entry
 
 ```powershell
-Get-WinGetConfiguration -All | Select-Object Name, InstanceIdentifier
+(Get-WinGetConfiguration -All) | Select-Object Name, InstanceIdentifier
 $id = Read-Host "Instance identifier to remove"
 $entry = Get-WinGetConfiguration -InstanceIdentifier $id
 if ($entry) { Remove-WinGetConfigurationHistory -Set $entry }

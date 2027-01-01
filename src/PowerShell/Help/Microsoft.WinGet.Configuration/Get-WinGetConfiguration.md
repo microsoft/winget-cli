@@ -54,7 +54,7 @@ The output identifies the set and the schema version used in the file.
 ### Example 2: Find a previous configuration
 
 ```powershell
-Get-WinGetConfiguration -All | Select-Object Name, InstanceIdentifier
+(Get-WinGetConfiguration -All) | Select-Object Name, InstanceIdentifier
 $id = Read-Host "Instance identifier"
 Get-WinGetConfiguration -InstanceIdentifier $id
 ```
