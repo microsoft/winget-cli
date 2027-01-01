@@ -125,6 +125,7 @@ namespace Microsoft.WinGet.Client.Engine.Helpers
                 "Msi" => PackageInstallerType.Msi,
                 "Nullsoft" => PackageInstallerType.Nullsoft,
                 "Zip" => PackageInstallerType.Zip,
+                "Tar" => PackageInstallerType.Tar,
                 "Msix" => PackageInstallerType.Msix,
                 "Exe" => PackageInstallerType.Exe,
                 "Burn" => PackageInstallerType.Burn,

@@ -175,7 +175,7 @@ namespace AppInstaller::CLI::Workflow
                 ShowPromptsForSinglePackage(/* ensureAcceptance */ true) <<
                 DownloadInstaller;
 
-            if (installerType == InstallerTypeEnum::Zip)
+            if (IsArchiveType(installerType))
             {
                 context <<
                     ScanArchiveFromLocalManifest <<
@@ -362,7 +362,18 @@ namespace AppInstaller::CLI::Workflow
 
     void GetRepairInfo(Execution::Context& context)
     {
-        InstallerTypeEnum installerTypeEnum = context.Contains(Execution::Data::Installer) ? context.Get<Execution::Data::Installer>()->BaseInstallerType : GetInstalledType(context);
+        InstallerTypeEnum installerTypeEnum;
+        if (context.Contains(Execution::Data::Installer))
+        {
+            const auto& installer = context.Get<Execution::Data::Installer>().value();
+            // Tar repair uses the nested installer's behavior. GenerateRepairString still
+            // uses the outer type to decide whether the installer needs to be extracted.
+            installerTypeEnum = installer.BaseInstallerType == InstallerTypeEnum::Tar ? installer.EffectiveInstallerType() : installer.BaseInstallerType;
+        }
+        else
+        {
+            installerTypeEnum = GetInstalledType(context);
+        }
 
         switch (installerTypeEnum)
         {
@@ -452,6 +463,7 @@ namespace AppInstaller::CLI::Workflow
 
     void RepairSinglePackage(Execution::Context& context)
     {
+        auto cleanupExtraction = wil::scope_exit([&] { CleanupArchiveExtraction(context); });
         context <<
             EnsureSupportForInstalledPackageOperation <<
             RepairApplicabilityCheck <<

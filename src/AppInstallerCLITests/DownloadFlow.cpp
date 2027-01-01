@@ -5,6 +5,7 @@
 #include "AppInstallerRuntime.h"
 #include "WorkflowCommon.h"
 #include <Commands/DownloadCommand.h>
+#include <Workflows/DownloadFlow.h>
 
 using namespace TestCommon;
 using namespace AppInstaller;
@@ -25,6 +26,48 @@ TEST_CASE("DownloadFlow_DownloadCommandProhibited", "[DownloadFlow][workflow]")
     // Verify AppInfo is printed
     REQUIRE_TERMINATED_WITH(context, APPINSTALLER_CLI_ERROR_DOWNLOAD_COMMAND_PROHIBITED);
     REQUIRE(downloadOutput.str().find(CLI::Resource::LocString(CLI::Resource::String::InstallerDownloadCommandProhibited).get()) != std::string::npos);
+}
+
+TEST_CASE("DownloadFlow_PreservesTarFileExtensions", "[DownloadFlow][workflow][archive]")
+{
+    for (std::string_view extension : { ".tar.gz", ".tgz", ".TAR.GZ" })
+    {
+        INFO(extension);
+        for (bool downloadOnly : { false, true })
+        {
+            TempDirectory tempDirectory("TarDownload");
+            const auto source = tempDirectory.GetPath() / "downloaded";
+            const auto downloadDirectory = tempDirectory.GetPath() / "downloads";
+            std::ofstream{ source } << "test";
+
+            std::ostringstream output;
+            TestContext context{ output, std::cin };
+            auto previousThreadGlobals = context.SetForCurrentThread();
+            Manifest::Manifest manifest;
+            manifest.Version = "1.0.0";
+            manifest.CurrentLocalization.Add<Manifest::Localization::PackageName>("Tar Installer");
+            context.Add<Execution::Data::Manifest>(std::move(manifest));
+            Manifest::ManifestInstaller installer;
+            installer.Arch = Utility::Architecture::X64;
+            installer.BaseInstallerType = Manifest::InstallerTypeEnum::Tar;
+            installer.NestedInstallerType = Manifest::InstallerTypeEnum::Exe;
+            installer.Url = "https://example.com/sample" + std::string{ extension };
+            context.Add<Execution::Data::Installer>(std::move(installer));
+            context.Add<Execution::Data::InstallerPath>(source);
+            if (downloadOnly)
+            {
+                context.SetFlags(Execution::ContextFlag::InstallerDownloadOnly);
+                context.Add<Execution::Data::DownloadDirectory>(downloadDirectory);
+            }
+
+            context << Workflow::RenameDownloadedInstaller;
+            REQUIRE_FALSE(context.IsTerminated());
+            const auto& renamed = context.Get<Execution::Data::InstallerPath>();
+            REQUIRE(std::filesystem::exists(renamed));
+            const std::string expectedName = (downloadOnly ? "Tar Installer_1.0.0_X64_exe" : "sample") + std::string{ extension };
+            REQUIRE(renamed.filename().u8string() == expectedName);
+        }
+    }
 }
 
 AppInstaller::Utility::DownloadResult ValidateAzureBlobStorageAuthHeaders(

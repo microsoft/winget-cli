@@ -1626,6 +1626,10 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="ExtractingArchive" xml:space="preserve">
     <value>Extracting archive...</value>
   </data>
+  <data name="ArchiveTarCompressionNotSupported" xml:space="preserve">
+    <value>This tar archive uses unsupported compression. WinGet supports uncompressed tar and gzip-compressed tar only.</value>
+    <comment>{Locked="tar","gzip"} Shown when a tar installer uses a compression method other than gzip.</comment>
+  </data>
   <data name="ArchiveFailedMalwareScan" xml:space="preserve">
     <value>Archive scan detected malware. To override this check use --ignore-local-archive-malware-scan</value>
     <comment>{Locked="--ignore-local-archive-malware-scan"}</comment>

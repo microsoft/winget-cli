@@ -19,7 +19,9 @@ namespace AppInstaller::CLI::Workflow
 
     void ScanArchiveFromLocalManifest(Execution::Context& context)
     {
-        if (!context.Args.Contains(Execution::Args::Type::Manifest))
+        // Tar has a mandatory structural check in ExtractFilesFromArchive, regardless of source.
+        if (!context.Args.Contains(Execution::Args::Type::Manifest) ||
+            context.Get<Execution::Data::Installer>()->BaseInstallerType == InstallerTypeEnum::Tar)
         {
             return;
         }
@@ -49,33 +51,64 @@ namespace AppInstaller::CLI::Workflow
     void ExtractFilesFromArchive(Execution::Context& context)
     {
         const auto& installerPath = context.Get<Execution::Data::InstallerPath>();
-        std::filesystem::path destinationFolder = installerPath.parent_path() / s_Extracted;
-        std::filesystem::create_directory(destinationFolder);
-
-        AICLI_LOG(CLI, Info, << "Extracting archive to: " << destinationFolder);
+        const bool isTar = context.Get<Execution::Data::Installer>()->BaseInstallerType == InstallerTypeEnum::Tar;
+        std::filesystem::path zipDestination;
+        if (isTar)
+        {
+            context.Add<Execution::Data::ArchiveExtractionPath>(std::filesystem::path{});
+        }
+        auto& destinationFolder = isTar ? context.Get<Execution::Data::ArchiveExtractionPath>() : zipDestination;
         context.Reporter.Info() << Resource::String::ExtractingArchive << std::endl;
 
-        if (Settings::User().Get<Settings::Setting::ArchiveExtractionMethod>() == Archive::ExtractionMethod::Tar)
+        HRESULT result = S_OK;
+        if (isTar)
         {
-            context << ShellExecuteExtractArchive(installerPath, destinationFolder);
+            result = context.Reporter.ExecuteWithProgress([&](IProgressCallback& progress)
+            {
+                return Archive::TryExtractTarArchive(installerPath, destinationFolder, &progress);
+            });
         }
         else
         {
-            HRESULT result = AppInstaller::Archive::TryExtractArchive(installerPath, destinationFolder);
-
-            if (SUCCEEDED(result))
+            destinationFolder = installerPath.parent_path() / s_Extracted;
+            AICLI_LOG(CLI, Info, << "Extracting archive to: " << destinationFolder);
+            std::filesystem::create_directory(destinationFolder);
+            if (Settings::User().Get<Settings::Setting::ArchiveExtractionMethod>() == Archive::ExtractionMethod::Tar)
             {
-                AICLI_LOG(CLI, Info, << "Successfully extracted archive");
-                context.Reporter.Info() << Resource::String::ExtractArchiveSucceeded << std::endl;
+                context << ShellExecuteExtractArchive(installerPath, destinationFolder);
+                return;
             }
-            else
+            result = Archive::TryExtractArchive(installerPath, destinationFolder);
+        }
+
+        if (result == E_ABORT)
+        {
+            AICLI_TERMINATE_CONTEXT(E_ABORT);
+        }
+        if (FAILED(result))
+        {
+            AICLI_LOG(CLI, Error, << "Failed to validate or extract archive with code " << result);
+            context.Reporter.Error() << (result == HRESULT_FROM_WIN32(ERROR_UNSUPPORTED_COMPRESSION) ?
+                Resource::String::ArchiveTarCompressionNotSupported : Resource::String::ExtractArchiveFailed) << std::endl;
+            AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_EXTRACT_ARCHIVE_FAILED);
+        }
+        AICLI_LOG(CLI, Info, << "Successfully extracted archive to: " << destinationFolder);
+        context.Reporter.Info() << Resource::String::ExtractArchiveSucceeded << std::endl;
+    }
+
+    void CleanupArchiveExtraction(Execution::Context& context) noexcept try
+    {
+        if (context.Contains(Execution::Data::ArchiveExtractionPath))
+        {
+            auto& path = context.Get<Execution::Data::ArchiveExtractionPath>();
+            if (!path.empty())
             {
-                AICLI_LOG(CLI, Info, << "Failed to extract archive with code " << result);
-                context.Reporter.Error() << Resource::String::ExtractArchiveFailed << std::endl;
-                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_EXTRACT_ARCHIVE_FAILED);
+                Archive::RemoveExtractionDirectory(path);
+                path.clear();
             }
         }
     }
+    CATCH_LOG();
 
     void VerifyAndSetNestedInstaller(Execution::Context& context)
     {
@@ -87,7 +120,8 @@ namespace AppInstaller::CLI::Workflow
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_INVALID_MANIFEST);
         }
 
-        std::filesystem::path targetInstallerPath = context.Get<Execution::Data::InstallerPath>().parent_path() / s_Extracted;
+        std::filesystem::path targetInstallerPath = installer.BaseInstallerType == InstallerTypeEnum::Tar ?
+            context.Get<Execution::Data::ArchiveExtractionPath>() : context.Get<Execution::Data::InstallerPath>().parent_path() / s_Extracted;
 
         for (const auto& nestedInstallerFile : installer.NestedInstallerFiles)
         {

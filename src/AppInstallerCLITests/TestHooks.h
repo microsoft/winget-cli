@@ -91,6 +91,7 @@ namespace AppInstaller
 
     namespace Archive
     {
+        bool TestHook_ValidateTarListing(std::string_view listing);
         void TestHook_SetScanArchiveResult_Override(bool* status);
         void TestHook_SetScanArchiveCalled_Signal(bool* status);
     }

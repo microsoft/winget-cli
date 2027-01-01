@@ -38,6 +38,7 @@ namespace AppInstaller::CLI::Execution
         Installer,
         DownloadHashInfo,
         InstallerPath,
+        ArchiveExtractionPath,
         LogPath,
         InstallerArgs,
         OperationReturnCode,
@@ -149,6 +150,12 @@ namespace AppInstaller::CLI::Execution
 
         template <>
         struct DataMapping<Data::InstallerPath>
+        {
+            using value_t = std::filesystem::path;
+        };
+
+        template <>
+        struct DataMapping<Data::ArchiveExtractionPath>
         {
             using value_t = std::filesystem::path;
         };
