@@ -434,6 +434,7 @@ oid
 omus
 onefuzz
 oop
+openai
 opensource
 OPTOUT
 optoverview
@@ -754,5 +755,6 @@ yao
 YCount
 Zabcdefghijklmnopqrstuvwxyz
 Zanollo
+Zeldris
 ZIPHASH
 zoro
