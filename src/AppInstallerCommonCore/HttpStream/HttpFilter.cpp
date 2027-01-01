@@ -1,0 +1,213 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+#include "pch.h"
+#include <wininet.h>
+#include <wil/resource.h>
+#include "HttpFilter.h"
+#include "Public/AppInstallerErrors.h"
+#include "Public/AppInstallerLogging.h"
+#include "Public/AppInstallerRuntime.h"
+#include "Public/AppInstallerStrings.h"
+#include "Public/winget/NetworkSettings.h"
+
+using namespace std::string_view_literals;
+using namespace winrt::Windows::Foundation;
+using namespace winrt::Windows::Storage::Streams;
+using namespace winrt::Windows::Web::Http;
+using namespace winrt::Windows::Web::Http::Filters;
+
+namespace AppInstaller::Utility::HttpStream
+{
+    namespace
+    {
+        // HttpResponseMessage keeps the headers that describe the content separate from the others.
+        bool IsContentHeader(std::wstring_view name)
+        {
+            std::wstring lowerName = Utility::ToLower(name);
+            return lowerName.rfind(L"content-"sv, 0) == 0 ||
+                lowerName == L"allow"sv ||
+                lowerName == L"expires"sv ||
+                lowerName == L"last-modified"sv;
+        }
+
+        std::wstring GetRawResponseHeaders(HINTERNET request)
+        {
+            DWORD sizeInBytes = 0;
+            if (!HttpQueryInfoW(request, HTTP_QUERY_RAW_HEADERS_CRLF, nullptr, &sizeInBytes, nullptr))
+            {
+                THROW_LAST_ERROR_IF(GetLastError() != ERROR_INSUFFICIENT_BUFFER);
+            }
+
+            // The size includes the null terminator here, but not after a successful call.
+            std::wstring result(sizeInBytes / sizeof(wchar_t) + 1, L'\0');
+            sizeInBytes = static_cast<DWORD>(result.size() * sizeof(wchar_t));
+            THROW_IF_WIN32_BOOL_FALSE(HttpQueryInfoW(request, HTTP_QUERY_RAW_HEADERS_CRLF, result.data(), &sizeInBytes, nullptr));
+            result.resize(sizeInBytes / sizeof(wchar_t));
+
+            return result;
+        }
+
+        void CopyResponseHeaders(HINTERNET request, const HttpResponseMessage& response)
+        {
+            std::wistringstream rawHeaders{ GetRawResponseHeaders(request) };
+            std::wstring line;
+
+            // The first line is the status
+            std::getline(rawHeaders, line);
+
+            while (std::getline(rawHeaders, line))
+            {
+                size_t separator = line.find(L':');
+                if (separator == std::wstring::npos)
+                {
+                    continue;
+                }
+
+                std::wstring name = line.substr(0, separator);
+                std::wstring value = line.substr(separator + 1);
+                Utility::Trim(name);
+                Utility::Trim(value);
+
+                if (Utility::ToLower(name) == L"content-length"sv)
+                {
+                    // Set rather than append, as the content may have already provided a value based on its buffer.
+                    // That would be incorrect for a HEAD request, which has a length but no body.
+                    response.Content().Headers().ContentLength(std::stoull(value));
+                }
+                else if (IsContentHeader(name))
+                {
+                    response.Content().Headers().TryAppendWithoutValidation(name, value);
+                }
+                else
+                {
+                    response.Headers().TryAppendWithoutValidation(name, value);
+                }
+            }
+        }
+
+        IBuffer ReadResponseBody(HINTERNET request)
+        {
+            DataWriter writer;
+            std::vector<uint8_t> chunk(64 * 1024);
+            DWORD bytesRead = 0;
+
+            do
+            {
+                THROW_IF_WIN32_BOOL_FALSE(InternetReadFile(request, chunk.data(), static_cast<DWORD>(chunk.size()), &bytesRead));
+                writer.WriteBytes({ chunk.data(), chunk.data() + bytesRead });
+            } while (bytesRead != 0);
+
+            return writer.DetachBuffer();
+        }
+
+        // Sends requests through a specific proxy using WinINet.
+        // Only supports what is needed to read from a server; requests cannot have content.
+        struct ProxyHttpFilter : public winrt::implements<ProxyHttpFilter, IHttpFilter, IClosable>
+        {
+            ProxyHttpFilter(const std::string& proxyUri)
+            {
+                AICLI_LOG(Core, Info, << "Using proxy " << Settings::GetProxyUriForLog(proxyUri));
+
+                m_session.reset(InternetOpenW(
+                    Utility::ConvertToUTF16(Runtime::GetDefaultUserAgent().get()).c_str(),
+                    INTERNET_OPEN_TYPE_PROXY,
+                    Utility::ConvertToUTF16(proxyUri).c_str(),
+                    nullptr,
+                    0));
+                THROW_LAST_ERROR_IF_NULL_MSG(m_session, "InternetOpen() failed.");
+            }
+
+            IAsyncOperationWithProgress<HttpResponseMessage, HttpProgress> SendRequestAsync(HttpRequestMessage request)
+            {
+                auto strong_this{ get_strong() };
+
+                // The WinINet calls are synchronous
+                co_await winrt::resume_background();
+
+                co_return strong_this->SendRequest(request);
+            }
+
+            // The session is closed upon destruction, when there cannot be any requests still using it.
+            void Close() {}
+
+        private:
+            HttpResponseMessage SendRequest(const HttpRequestMessage& request)
+            {
+                THROW_HR_IF(E_NOTIMPL, static_cast<bool>(request.Content()));
+
+                std::wstring url{ request.RequestUri().AbsoluteUri() };
+
+                // Requesting only pointers into the URL avoids any changes to its escaping.
+                URL_COMPONENTSW components{};
+                components.dwStructSize = sizeof(components);
+                components.dwHostNameLength = 1;
+                components.dwUrlPathLength = 1;
+                components.dwExtraInfoLength = 1;
+                THROW_IF_WIN32_BOOL_FALSE(InternetCrackUrlW(url.c_str(), static_cast<DWORD>(url.size()), 0, &components));
+
+                std::wstring host{ components.lpszHostName, components.dwHostNameLength };
+                std::wstring path{ components.lpszUrlPath, components.dwUrlPathLength };
+                path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+                path = path.substr(0, path.find(L'#'));
+
+                wil::unique_hinternet connection{ InternetConnectW(
+                    m_session.get(), host.c_str(), components.nPort, nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0) };
+                THROW_LAST_ERROR_IF_NULL_MSG(connection, "InternetConnect() failed.");
+
+                DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION |
+                    INTERNET_FLAG_NO_UI | INTERNET_FLAG_IGNORE_REDIRECT_TO_HTTPS;
+                WI_SetFlagIf(flags, INTERNET_FLAG_SECURE, components.nScheme == INTERNET_SCHEME_HTTPS);
+
+                wil::unique_hinternet httpRequest{ HttpOpenRequestW(
+                    connection.get(), request.Method().Method().c_str(), path.c_str(), nullptr, nullptr, nullptr, flags, 0) };
+                THROW_LAST_ERROR_IF_NULL_MSG(httpRequest, "HttpOpenRequest() failed.");
+
+                for (const auto& header : request.Headers())
+                {
+                    std::wstring name{ header.Key() };
+
+                    // WinINet manages the connection
+                    if (Utility::ToLower(name) == L"connection"sv)
+                    {
+                        continue;
+                    }
+
+                    std::wstring headerLine = name + L": " + std::wstring{ header.Value() } + L"\r\n";
+                    THROW_IF_WIN32_BOOL_FALSE(HttpAddRequestHeadersW(
+                        httpRequest.get(), headerLine.c_str(), static_cast<DWORD>(headerLine.size()), HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE));
+                }
+
+                THROW_LAST_ERROR_IF_MSG(!HttpSendRequestW(httpRequest.get(), nullptr, 0, nullptr, 0), "HttpSendRequest() failed.");
+
+                DWORD status = 0;
+                DWORD statusSize = sizeof(status);
+                THROW_IF_WIN32_BOOL_FALSE(HttpQueryInfoW(
+                    httpRequest.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &statusSize, nullptr));
+
+                HttpResponseMessage response{ static_cast<HttpStatusCode>(status) };
+                response.RequestMessage(request);
+                response.Content(HttpBufferContent{ ReadResponseBody(httpRequest.get()) });
+                CopyResponseHeaders(httpRequest.get(), response);
+
+                return response;
+            }
+
+            wil::unique_hinternet m_session;
+        };
+    }
+
+    IHttpFilter CreateHttpFilter()
+    {
+        const auto& proxyUri = Settings::Network().GetProxyUri();
+        if (proxyUri)
+        {
+            return winrt::make<ProxyHttpFilter>(proxyUri.value());
+        }
+
+        // Disable the default caching behavior and use the Most Recent caching behavior instead
+        // so we don't use a stale cached resource.
+        HttpBaseProtocolFilter filter;
+        filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::MostRecent);
+        return filter;
+    }
+}

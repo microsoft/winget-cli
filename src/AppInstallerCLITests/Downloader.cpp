@@ -947,6 +947,78 @@ TEST_CASE("HttpStream_ReadLastFullPage", "[HttpStream]")
     REQUIRE(read == (stat.cbSize.QuadPart % HttpStream::HttpLocalCache::PAGE_SIZE));
 }
 
+TEST_CASE("GetHeaders_UsesConfiguredProxy", "[Downloader]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The host cannot be resolved, so the request can only succeed by going through the proxy.
+    const std::string url = "http://winget-proxy-test.invalid/source2.msix?query=a%20b";
+
+    SECTION("Success")
+    {
+        LoopbackHttpServer proxy([](const auto&)
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\nx-ms-meta-sourceversion: 1.2.3.4\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto headers = GetHeaders(url);
+
+        REQUIRE(headers["x-ms-meta-sourceversion"] == "1.2.3.4");
+        auto requests = proxy.Requests();
+        REQUIRE(requests.size() == 1);
+        // Proxied requests use the full URL, which may or may not include the default port.
+        REQUIRE(requests[0].Path.find("http://winget-proxy-test.invalid") == 0);
+        REQUIRE(requests[0].Path.find("/source2.msix?query=a%20b") != std::string::npos);
+        REQUIRE(HasHeader(requests[0], "User-Agent: winget-cli"));
+    }
+
+    SECTION("Error status")
+    {
+        LoopbackHttpServer proxy([](const auto&)
+            {
+                return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        REQUIRE_THROWS_HR(GetHeaders(url), MAKE_HRESULT(SEVERITY_ERROR, FACILITY_HTTP, 404));
+    }
+}
+
+TEST_CASE("HttpStream_UsesConfiguredProxy", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    const std::string content = "0123456789";
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            // Only the initial HEAD request does not ask for a range
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+            }
+
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: " +
+                std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n" + content;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    // The host cannot be resolved, so the requests can only succeed by going through the proxy.
+    auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+    STATSTG stat{};
+    REQUIRE(stream->Stat(&stat, STATFLAG_NONAME) == S_OK);
+    REQUIRE(stat.cbSize.QuadPart == content.size());
+
+    std::string buffer(content.size(), '\0');
+    ULONG read = 0;
+    REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+    REQUIRE(read == content.size());
+    REQUIRE(buffer == content);
+}
+
 TEST_CASE("CacheControl", "[Downloader]")
 {
     SECTION("Empty")

@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "Public/AppInstallerStrings.h"
 #include "HttpClientWrapper.h"
+#include "HttpFilter.h"
 #include "Public/AppInstallerRuntime.h"
 #include "Public/AppInstallerDownloader.h"
 
@@ -13,7 +14,6 @@ using namespace winrt::Windows::Storage;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::Web::Http;
 using namespace winrt::Windows::Web::Http::Headers;
-using namespace winrt::Windows::Web::Http::Filters;
 
 // Note: this class is used by the HttpRandomAccessStream which is passed to the AppxPackaging COM API
 // All exceptions thrown across dll boundaries should be WinRT exception not custom exceptions.
@@ -22,15 +22,12 @@ namespace AppInstaller::Utility::HttpStream
 {
     std::shared_ptr<HttpClientWrapper> HttpClientWrapper::Create(const Uri& uri)
     {
-        // TODO: Use proxy info. HttpClient does not support using a custom proxy, only using the system-wide one.
         std::shared_ptr<HttpClientWrapper> instance = std::make_shared<HttpClientWrapper>();
 
-        // Use an HTTP filter to disable the default caching behavior and use the Most Recent caching behavior instead
-        // so we don't use a stale cached resource. Note: this wrapper object is used in the custom HTTP stream implementation
+        // Use an HTTP filter that avoids stale cached resources and uses the configured proxy, if any.
+        // Note: this wrapper object is used in the custom HTTP stream implementation
         // so this affects the parsing of HTTP-based packages/bundles.
-        HttpBaseProtocolFilter filter;
-        filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::MostRecent);
-        instance->m_httpClient = HttpClient(filter);
+        instance->m_httpClient = HttpClient(CreateHttpFilter());
         instance->m_requestUri = uri;
 
         instance->m_httpClient.DefaultRequestHeaders().Connection().Clear();
