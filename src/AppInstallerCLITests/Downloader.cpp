@@ -1134,6 +1134,53 @@ TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
     REQUIRE(FAILED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
 }
 
+TEST_CASE("HttpStream_ProxyOversizedResponse", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    std::atomic<bool> sentEntireBody = false;
+
+    {
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                if (!HasHeader(request, "Range: bytes="))
+                {
+                    return "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+                }
+
+                // Without a Content-Length, the body continues until the connection is closed
+                LoopbackHttpServer::Send(request, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nConnection: close\r\n\r\n");
+
+                // Do not block forever if the client stops reading but leaves the connection open
+                DWORD timeout = 10000;
+                setsockopt(request.Connection, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+
+                const std::string chunk(1024 * 1024, 'a');
+                for (int i = 0; i < 64; ++i)
+                {
+                    if (send(request.Connection, chunk.data(), static_cast<int>(chunk.size()), 0) <= 0)
+                    {
+                        return ""s;
+                    }
+                }
+
+                sentEntireBody = true;
+                return ""s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
+    }
+
+    // The proxy has finished responding now that it is destroyed
+    REQUIRE(!sentEntireBody);
+}
+
 TEST_CASE("HttpStream_ProxyChecksHeadersBeforeBody", "[HttpStream]")
 {
     auto originalProxy = Settings::Network().GetProxyUri();

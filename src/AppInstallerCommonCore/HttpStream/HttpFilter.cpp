@@ -85,15 +85,19 @@ namespace AppInstaller::Utility::HttpStream
             }
         }
 
-        IBuffer ReadResponseBody(HINTERNET request)
+        // Stops reading once the body is larger than the expected size, if there is one, so that it does not use excessive memory.
+        IBuffer ReadResponseBody(HINTERNET request, const std::optional<uint64_t>& expectedSize)
         {
             DataWriter writer;
             std::vector<uint8_t> chunk(64 * 1024);
             DWORD bytesRead = 0;
+            uint64_t totalRead = 0;
 
             do
             {
                 THROW_IF_WIN32_BOOL_FALSE(InternetReadFile(request, chunk.data(), static_cast<DWORD>(chunk.size()), &bytesRead));
+                totalRead += bytesRead;
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, expectedSize && totalRead > expectedSize.value());
                 writer.WriteBytes({ chunk.data(), chunk.data() + bytesRead });
             } while (bytesRead != 0);
 
@@ -209,7 +213,7 @@ namespace AppInstaller::Utility::HttpStream
                 // The WinINet calls are synchronous
                 co_await winrt::resume_background();
 
-                IBuffer body = ReadResponseBody(strong_this->m_request.get());
+                IBuffer body = ReadResponseBody(strong_this->m_request.get(), strong_this->m_rangeSize);
                 strong_this->ValidateSize(body.Length());
                 co_return body;
             }
