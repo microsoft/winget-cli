@@ -15,6 +15,7 @@ using namespace winrt::Windows::Foundation;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::Web::Http;
 using namespace winrt::Windows::Web::Http::Filters;
+using namespace winrt::Windows::Web::Http::Headers;
 
 namespace AppInstaller::Utility::HttpStream
 {
@@ -70,8 +71,6 @@ namespace AppInstaller::Utility::HttpStream
 
                 if (Utility::ToLower(name) == L"content-length"sv)
                 {
-                    // Set rather than append, as the content may have already provided a value based on its buffer.
-                    // That would be incorrect for a HEAD request, which has a length but no body.
                     response.Content().Headers().ContentLength(std::stoull(value));
                 }
                 else if (IsContentHeader(name))
@@ -99,6 +98,86 @@ namespace AppInstaller::Utility::HttpStream
 
             return writer.DetachBuffer();
         }
+
+        // Gets the number of bytes that the Content-Range header says are in the body, if it is present and valid.
+        std::optional<uint64_t> GetContentRangeSize(HINTERNET request)
+        {
+            wchar_t value[128]{};
+            DWORD valueSize = sizeof(value);
+            if (!HttpQueryInfoW(request, HTTP_QUERY_CONTENT_RANGE, value, &valueSize, nullptr))
+            {
+                return std::nullopt;
+            }
+
+            // format: bytes a-b/x
+            unsigned long long first = 0;
+            unsigned long long last = 0;
+            if (swscanf_s(value, L"bytes %llu-%llu/", &first, &last) != 2 || last < first)
+            {
+                return std::nullopt;
+            }
+
+            return last - first + 1;
+        }
+
+        // The content of a response, which is not read from the connection until it is requested.
+        // Only supports reading the entire body into a buffer, and only once.
+        struct ProxyHttpContent : public winrt::implements<ProxyHttpContent, IHttpContent, IClosable>
+        {
+            ProxyHttpContent(const IHttpFilter& filter, wil::unique_hinternet&& connection, wil::unique_hinternet&& request) :
+                m_filter(filter), m_connection(std::move(connection)), m_request(std::move(request)) {}
+
+            HttpContentHeaderCollection Headers() const { return m_headers; }
+
+            IAsyncOperationWithProgress<IBuffer, uint64_t> ReadAsBufferAsync()
+            {
+                auto strong_this{ get_strong() };
+
+                // The WinINet calls are synchronous
+                co_await winrt::resume_background();
+
+                IBuffer body = ReadResponseBody(strong_this->m_request.get());
+                strong_this->ValidateSize(body.Length());
+                co_return body;
+            }
+
+            bool TryComputeLength(uint64_t& length) const
+            {
+                length = 0;
+                return false;
+            }
+
+            IAsyncOperationWithProgress<uint64_t, uint64_t> BufferAllAsync() { THROW_HR(E_NOTIMPL); }
+            IAsyncOperationWithProgress<IInputStream, uint64_t> ReadAsInputStreamAsync() { THROW_HR(E_NOTIMPL); }
+            IAsyncOperationWithProgress<winrt::hstring, uint64_t> ReadAsStringAsync() { THROW_HR(E_NOTIMPL); }
+            IAsyncOperationWithProgress<uint64_t, uint64_t> WriteToStreamAsync(const IOutputStream&) { THROW_HR(E_NOTIMPL); }
+
+            // The request is closed upon destruction, when it cannot be in use by a read.
+            void Close() {}
+
+        private:
+            // A connection that is closed early can look like the end of the body, so check that all of it arrived.
+            void ValidateSize(uint64_t size) const
+            {
+                ULONGLONG contentLength = 0;
+                DWORD contentLengthSize = sizeof(contentLength);
+                if (HttpQueryInfoW(
+                    m_request.get(), HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &contentLength, &contentLengthSize, nullptr))
+                {
+                    THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, size != contentLength);
+                }
+
+                // Content-Length is optional, but a response with a single range always has Content-Range.
+                std::optional<uint64_t> rangeSize = GetContentRangeSize(m_request.get());
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, rangeSize && size != rangeSize.value());
+            }
+
+            // Keeps the session open. The handles must be closed in the reverse order of this declaration.
+            IHttpFilter m_filter;
+            wil::unique_hinternet m_connection;
+            wil::unique_hinternet m_request;
+            HttpContentHeaderCollection m_headers;
+        };
 
         // Sends requests through a specific proxy using WinINet.
         // Only supports what is needed to read from a server; requests cannot have content.
@@ -184,25 +263,12 @@ namespace AppInstaller::Utility::HttpStream
                 THROW_IF_WIN32_BOOL_FALSE(HttpQueryInfoW(
                     httpRequest.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &statusSize, nullptr));
 
-                IBuffer body = ReadResponseBody(httpRequest.get());
-
-                // A connection that is closed early can look like the end of the body, so check that all of it arrived.
-                // The response to a HEAD request has a length but never a body.
-                if (request.Method().Method() != L"HEAD"sv)
-                {
-                    ULONGLONG contentLength = 0;
-                    DWORD contentLengthSize = sizeof(contentLength);
-                    if (HttpQueryInfoW(
-                        httpRequest.get(), HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &contentLength, &contentLengthSize, nullptr))
-                    {
-                        THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, body.Length() != contentLength);
-                    }
-                }
-
                 HttpResponseMessage response{ static_cast<HttpStatusCode>(status) };
                 response.RequestMessage(request);
-                response.Content(HttpBufferContent{ body });
-                CopyResponseHeaders(httpRequest.get(), response);
+                // The caller may reject the response based on the status and headers, so leave reading the body to it.
+                HINTERNET requestHandle = httpRequest.get();
+                response.Content(winrt::make<ProxyHttpContent>(*this, std::move(connection), std::move(httpRequest)));
+                CopyResponseHeaders(requestHandle, response);
 
                 return response;
             }

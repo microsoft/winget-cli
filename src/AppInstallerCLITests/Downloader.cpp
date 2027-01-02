@@ -217,6 +217,86 @@ namespace
         return foldedHeaders.find(foldedHeader) != std::string::npos;
     }
 
+    // Responds to a CONNECT request by relaying data to and from the host until either side closes or stop is set.
+    void RunTunnel(const LoopbackHttpServer::Request& request, const char* host, const std::atomic<bool>& stop)
+    {
+        addrinfo hints{};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* addresses = nullptr;
+        if (getaddrinfo(host, "443", &hints, &addresses) != 0)
+        {
+            return;
+        }
+        auto freeAddresses = wil::scope_exit([&] { freeaddrinfo(addresses); });
+
+        SOCKET server = INVALID_SOCKET;
+        auto closeServer = wil::scope_exit([&]
+            {
+                if (server != INVALID_SOCKET)
+                {
+                    closesocket(server);
+                }
+            });
+
+        for (auto address = addresses; address && server == INVALID_SOCKET; address = address->ai_next)
+        {
+            server = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+            if (server != INVALID_SOCKET && connect(server, address->ai_addr, static_cast<int>(address->ai_addrlen)) == SOCKET_ERROR)
+            {
+                closesocket(server);
+                server = INVALID_SOCKET;
+            }
+        }
+
+        if (server == INVALID_SOCKET)
+        {
+            return;
+        }
+
+        LoopbackHttpServer::Send(request, "HTTP/1.1 200 Connection established\r\n\r\n");
+
+        char buffer[16 * 1024];
+        while (!stop)
+        {
+            fd_set readable;
+            FD_ZERO(&readable);
+            FD_SET(request.Connection, &readable);
+            FD_SET(server, &readable);
+            timeval timeout{ 0, 100 * 1000 };
+
+            int ready = select(0, &readable, nullptr, nullptr, &timeout);
+            if (ready == SOCKET_ERROR)
+            {
+                return;
+            }
+
+            for (auto [from, to] : { std::pair{ request.Connection, server }, std::pair{ server, request.Connection } })
+            {
+                if (ready == 0 || !FD_ISSET(from, &readable))
+                {
+                    continue;
+                }
+
+                int received = recv(from, buffer, sizeof(buffer), 0);
+                if (received <= 0)
+                {
+                    return;
+                }
+
+                for (int sent = 0; sent < received;)
+                {
+                    int written = send(to, buffer + sent, received - sent, 0);
+                    if (written <= 0)
+                    {
+                        return;
+                    }
+                    sent += written;
+                }
+            }
+        }
+    }
+
     DownloadInfo CreateDummyAuthDownloadInfo()
     {
         DownloadInfo info;
@@ -1024,7 +1104,11 @@ TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
     auto originalProxy = Settings::Network().GetProxyUri();
     auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
 
-    LoopbackHttpServer proxy([](const LoopbackHttpServer::Request& request)
+    // Without a Content-Length, only Content-Range indicates how much to expect
+    std::string contentLength = GENERATE("Content-Length: 10\r\n"s, ""s);
+    CAPTURE(contentLength);
+
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
         {
             if (!HasHeader(request, "Range: bytes="))
             {
@@ -1032,7 +1116,7 @@ TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
             }
 
             // Close the connection after sending only half of the content
-            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\nConnection: close\r\n\r\n01234"s;
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\n" + contentLength + "Connection: close\r\n\r\n01234";
         });
     Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
 
@@ -1041,6 +1125,100 @@ TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
     std::string buffer(10, '\0');
     ULONG read = 0;
     REQUIRE(FAILED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+}
+
+TEST_CASE("HttpStream_ProxyChecksHeadersBeforeBody", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The bodies are all truncated, so reading one before checking the headers results in a different error.
+    SECTION("Service unavailable")
+    {
+        LoopbackHttpServer proxy([](const LoopbackHttpServer::Request& request)
+            {
+                // Leaving out the size causes it to be requested with a range
+                if (!HasHeader(request, "Range: bytes="))
+                {
+                    return "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"s;
+                }
+
+                return "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\nContent-Length: 10\r\nConnection: close\r\n\r\n01234"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        REQUIRE_THROWS_HR(
+            GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix"),
+            APPINSTALLER_CLI_ERROR_SERVICE_UNAVAILABLE);
+    }
+
+    SECTION("Range ignored")
+    {
+        const std::string size = std::to_string(HttpStream::HttpLocalCache::PAGE_SIZE * 2);
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + size + "\r\nConnection: close\r\n\r\n";
+                return HasHeader(request, "Range: bytes=") ? response + "01234" : response;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+        LARGE_INTEGER seek{};
+        seek.QuadPart = HttpStream::HttpLocalCache::PAGE_SIZE;
+        REQUIRE(stream->Seek(seek, STREAM_SEEK_SET, nullptr) == S_OK);
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+}
+
+TEST_CASE("HttpStream_ProxyHttpsTunnel", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // WinINet can keep connections open for reuse, so the tunnels must be told to stop before destroying the proxy.
+    std::atomic<bool> stopTunnels = false;
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            RunTunnel(request, "cdn.winget.microsoft.com", stopTunnels);
+            return ""s;
+        });
+    auto stopOnExit = wil::scope_exit([&] { stopTunnels = true; });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    auto requireOnlyTunnels = [&]()
+        {
+            auto requests = proxy.Requests();
+            REQUIRE(!requests.empty());
+            for (const auto& request : requests)
+            {
+                REQUIRE(request.Path == "cdn.winget.microsoft.com:443");
+            }
+        };
+
+    const std::string url = "https://cdn.winget.microsoft.com/cache/source2.msix";
+
+    SECTION("Headers")
+    {
+        REQUIRE(!GetHeaders(url).empty());
+        requireOnlyTunnels();
+    }
+
+    SECTION("Range")
+    {
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        // An MSIX is a ZIP file, which starts with this signature
+        std::string buffer(4, '\0');
+        ULONG read = 0;
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(read == buffer.size());
+        REQUIRE(buffer == "PK\x03\x04");
+        requireOnlyTunnels();
+    }
 }
 
 TEST_CASE("CacheControl", "[Downloader]")
