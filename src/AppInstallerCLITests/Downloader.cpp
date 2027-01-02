@@ -217,6 +217,127 @@ namespace
         return foldedHeaders.find(foldedHeader) != std::string::npos;
     }
 
+    // Do not block forever if the other side stops reading but leaves the connection open.
+    void SetSendTimeout(SOCKET connection)
+    {
+        DWORD timeout = 10000;
+        setsockopt(connection, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    }
+
+    // Sends 64 MB, which is more than any response should be allowed to use.
+    // Returns false if the connection was closed before all of it was sent.
+    bool SendLargeBody(const LoopbackHttpServer::Request& request)
+    {
+        SetSendTimeout(request.Connection);
+
+        const std::string chunk(1024 * 1024, 'a');
+        for (int i = 0; i < 64; ++i)
+        {
+            if (send(request.Connection, chunk.data(), static_cast<int>(chunk.size()), 0) <= 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Gets the result of opening a stream, which reports errors with different types of exceptions.
+    HRESULT GetOpenStreamResult(const std::string& url)
+    {
+        try
+        {
+            GetReadOnlyStreamFromURI(url);
+            return S_OK;
+        }
+        catch (...)
+        {
+            return winrt::to_hresult();
+        }
+    }
+
+    // Responds to a CONNECT request by relaying data to and from the host until either side closes or stop is set.
+    void RunTunnel(const LoopbackHttpServer::Request& request, const char* host, const std::atomic<bool>& stop)
+    {
+        addrinfo hints{};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* addresses = nullptr;
+        if (getaddrinfo(host, "443", &hints, &addresses) != 0)
+        {
+            return;
+        }
+        auto freeAddresses = wil::scope_exit([&] { freeaddrinfo(addresses); });
+
+        SOCKET server = INVALID_SOCKET;
+        auto closeServer = wil::scope_exit([&]
+            {
+                if (server != INVALID_SOCKET)
+                {
+                    closesocket(server);
+                }
+            });
+
+        for (auto address = addresses; address && server == INVALID_SOCKET; address = address->ai_next)
+        {
+            server = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+            if (server != INVALID_SOCKET && connect(server, address->ai_addr, static_cast<int>(address->ai_addrlen)) == SOCKET_ERROR)
+            {
+                closesocket(server);
+                server = INVALID_SOCKET;
+            }
+        }
+
+        if (server == INVALID_SOCKET)
+        {
+            return;
+        }
+
+        SetSendTimeout(request.Connection);
+        SetSendTimeout(server);
+        LoopbackHttpServer::Send(request, "HTTP/1.1 200 Connection established\r\n\r\n");
+
+        char buffer[16 * 1024];
+        while (!stop)
+        {
+            fd_set readable;
+            FD_ZERO(&readable);
+            FD_SET(request.Connection, &readable);
+            FD_SET(server, &readable);
+            timeval timeout{ 0, 100 * 1000 };
+
+            int ready = select(0, &readable, nullptr, nullptr, &timeout);
+            if (ready == SOCKET_ERROR)
+            {
+                return;
+            }
+
+            for (auto [from, to] : { std::pair{ request.Connection, server }, std::pair{ server, request.Connection } })
+            {
+                if (ready == 0 || !FD_ISSET(from, &readable))
+                {
+                    continue;
+                }
+
+                int received = recv(from, buffer, sizeof(buffer), 0);
+                if (received <= 0)
+                {
+                    return;
+                }
+
+                for (int sent = 0; sent < received;)
+                {
+                    int written = send(to, buffer + sent, received - sent, 0);
+                    if (written <= 0)
+                    {
+                        return;
+                    }
+                    sent += written;
+                }
+            }
+        }
+    }
+
     DownloadInfo CreateDummyAuthDownloadInfo()
     {
         DownloadInfo info;
@@ -945,6 +1066,521 @@ TEST_CASE("HttpStream_ReadLastFullPage", "[HttpStream]")
     ULONG read = 0;
     REQUIRE(stream->Read(buffer.get(), static_cast<ULONG>(HttpStream::HttpLocalCache::PAGE_SIZE), &read) >= S_OK);
     REQUIRE(read == (stat.cbSize.QuadPart % HttpStream::HttpLocalCache::PAGE_SIZE));
+}
+
+TEST_CASE("GetHeaders_UsesConfiguredProxy", "[Downloader]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The host cannot be resolved, so the request can only succeed by going through the proxy.
+    const std::string url = "http://winget-proxy-test.invalid/source2.msix?query=a%20b";
+
+    SECTION("Success")
+    {
+        LoopbackHttpServer proxy([](const auto&)
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\nx-ms-meta-sourceversion: 1.2.3.4\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto headers = GetHeaders(url);
+
+        REQUIRE(headers["x-ms-meta-sourceversion"] == "1.2.3.4");
+        auto requests = proxy.Requests();
+        REQUIRE(requests.size() == 1);
+        // Proxied requests use the full URL, which may or may not include the default port.
+        REQUIRE(requests[0].Path.find("http://winget-proxy-test.invalid") == 0);
+        REQUIRE(requests[0].Path.find("/source2.msix?query=a%20b") != std::string::npos);
+        REQUIRE(HasHeader(requests[0], "User-Agent: winget-cli"));
+    }
+
+    SECTION("Error status")
+    {
+        LoopbackHttpServer proxy([](const auto&)
+            {
+                return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        REQUIRE_THROWS_HR(GetHeaders(url), MAKE_HRESULT(SEVERITY_ERROR, FACILITY_HTTP, 404));
+    }
+}
+
+TEST_CASE("HttpStream_UsesConfiguredProxy", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    const std::string content = "0123456789";
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            // Only the initial HEAD request does not ask for a range
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+            }
+
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: " +
+                std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n" + content;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    // The host cannot be resolved, so the requests can only succeed by going through the proxy.
+    auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+    STATSTG stat{};
+    REQUIRE(stream->Stat(&stat, STATFLAG_NONAME) == S_OK);
+    REQUIRE(stat.cbSize.QuadPart == content.size());
+
+    std::string buffer(content.size(), '\0');
+    ULONG read = 0;
+    REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+    REQUIRE(read == content.size());
+    REQUIRE(buffer == content);
+
+    // Any other encoding would change the size and offsets
+    for (const auto& request : proxy.Requests())
+    {
+        REQUIRE(HasHeader(request, "Accept-Encoding: identity\r\n"));
+    }
+}
+
+TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // Without a Content-Length, only Content-Range indicates how much to expect
+    std::string contentLength = GENERATE("Content-Length: 10\r\n"s, ""s);
+    CAPTURE(contentLength);
+
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+            }
+
+            // Close the connection after sending only half of the content
+            // The range unit is case-insensitive.
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: Bytes 0-9/10\r\n" + contentLength + "Connection: close\r\n\r\n01234";
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+    std::string buffer(10, '\0');
+    ULONG read = 0;
+    REQUIRE(FAILED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+}
+
+TEST_CASE("HttpStream_ProxyOversizedResponse", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    std::atomic<bool> sentEntireBody = false;
+
+    {
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                if (!HasHeader(request, "Range: bytes="))
+                {
+                    return "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+                }
+
+                // Without a Content-Length, the body continues until the connection is closed
+                LoopbackHttpServer::Send(request, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nConnection: close\r\n\r\n");
+
+                sentEntireBody = SendLargeBody(request);
+                return ""s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
+    }
+
+    // The proxy has finished responding now that it is destroyed
+    REQUIRE(!sentEntireBody);
+}
+
+TEST_CASE("HttpStream_ProxyRangeNotSupported", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    const std::string url = "http://winget-proxy-test.invalid/source2.msix";
+    constexpr uint64_t cacheSize = static_cast<uint64_t>(HttpStream::HttpLocalCache::PAGE_SIZE) * HttpStream::HttpLocalCache::MAX_PAGES;
+
+    SECTION("Fits in cache")
+    {
+        const std::string content = std::string(HttpStream::HttpLocalCache::PAGE_SIZE * 2, 'a') + "0123456789";
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+                return HasHeader(request, "Range: bytes=") ? response + content : response;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        // Reading the start gets the entire file, so the end can then be read without another request
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(buffer == "aaaaaaaaaa");
+
+        LARGE_INTEGER seek{};
+        seek.QuadPart = content.size() - buffer.size();
+        REQUIRE(stream->Seek(seek, STREAM_SEEK_SET, nullptr) == S_OK);
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(read == buffer.size());
+        REQUIRE(buffer == "0123456789");
+        REQUIRE(proxy.Requests().size() == 2);
+    }
+
+    SECTION("Different size than before")
+    {
+        // Without a Content-Length, only the initial HEAD request indicates how much to expect
+        const std::string content = GENERATE("01234"s, "0123456789abcde"s);
+        CAPTURE(content);
+
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                return HasHeader(request, "Range: bytes=") ?
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + content :
+                    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
+    }
+
+    SECTION("Content-Length is too large")
+    {
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                // The body is truncated, so reading it before checking the size results in a different error
+                std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(cacheSize + 1) + "\r\nConnection: close\r\n\r\n";
+                return HasHeader(request, "Range: bytes=") ? response + "01234" : response;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+
+    SECTION("Unknown size is too large")
+    {
+        std::atomic<bool> sentEntireBody = false;
+
+        {
+            LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+                {
+                    // Leaving out the size causes it to be requested with a range
+                    std::string response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+                    if (!HasHeader(request, "Range: bytes="))
+                    {
+                        return response;
+                    }
+
+                    LoopbackHttpServer::Send(request, response);
+                    sentEntireBody = SendLargeBody(request);
+                    return ""s;
+                });
+            Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+            REQUIRE(GetOpenStreamResult(url) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+        }
+
+        // The proxy has finished responding now that it is destroyed
+        REQUIRE(!sentEntireBody);
+    }
+}
+
+TEST_CASE("HttpStream_ProxyContentEncoding", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    const std::string url = "http://winget-proxy-test.invalid/source2.msix";
+    const std::string content = "0123456789";
+    const std::string partialContent = "206 Partial Content\r\nContent-Range: bytes 0-9/10";
+    const std::string identity = "Content-Encoding: Identity\r\n";
+    const std::string gzip = "Content-Encoding: gzip\r\n";
+
+    // The server uses the values from another thread, so they must be set before it starts.
+    std::string headEncoding;
+    std::string rangeEncoding;
+    std::string rangeStatus;
+    HRESULT expectedOpenResult = S_OK;
+    HRESULT expectedReadResult = S_OK;
+    std::tie(headEncoding, rangeStatus, rangeEncoding, expectedOpenResult, expectedReadResult) =
+        GENERATE_COPY(table<std::string, std::string, std::string, HRESULT, HRESULT>({
+            { "", partialContent, "", S_OK, S_OK },
+            { identity, partialContent, identity, S_OK, S_OK },
+            { gzip, partialContent, "", WININET_E_DECODING_FAILED, S_OK },
+            { "", partialContent, gzip, S_OK, WININET_E_DECODING_FAILED },
+            { "", "200 OK", gzip, S_OK, WININET_E_DECODING_FAILED },
+        }));
+    CAPTURE(headEncoding, rangeStatus, rangeEncoding);
+
+    LoopbackHttpServer proxy([=](const LoopbackHttpServer::Request& request)
+        {
+            std::string commonHeaders = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\n" + headEncoding + commonHeaders;
+            }
+
+            return "HTTP/1.1 " + rangeStatus + "\r\n" + rangeEncoding + commonHeaders + content;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    // The encoding of the content does not affect the other headers
+    REQUIRE_NOTHROW(GetHeaders(url));
+
+    REQUIRE(GetOpenStreamResult(url) == expectedOpenResult);
+
+    if (SUCCEEDED(expectedOpenResult))
+    {
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        std::string buffer(content.size(), '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == expectedReadResult);
+
+        if (SUCCEEDED(expectedReadResult))
+        {
+            REQUIRE(buffer == content);
+        }
+    }
+}
+
+TEST_CASE("HttpStream_ProxyChecksHeadersBeforeBody", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The bodies are all truncated, so reading one before checking the headers results in a different error.
+    SECTION("Service unavailable")
+    {
+        LoopbackHttpServer proxy([](const LoopbackHttpServer::Request& request)
+            {
+                // Leaving out the size causes it to be requested with a range
+                if (!HasHeader(request, "Range: bytes="))
+                {
+                    return "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"s;
+                }
+
+                return "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\nContent-Length: 10\r\nConnection: close\r\n\r\n01234"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        REQUIRE_THROWS_HR(
+            GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix"),
+            APPINSTALLER_CLI_ERROR_SERVICE_UNAVAILABLE);
+    }
+
+    SECTION("Range ignored")
+    {
+        const std::string size = std::to_string(HttpStream::HttpLocalCache::PAGE_SIZE * 2);
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + size + "\r\nConnection: close\r\n\r\n";
+                return HasHeader(request, "Range: bytes=") ? response + "01234" : response;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+
+        LARGE_INTEGER seek{};
+        seek.QuadPart = HttpStream::HttpLocalCache::PAGE_SIZE;
+        REQUIRE(stream->Seek(seek, STREAM_SEEK_SET, nullptr) == S_OK);
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+}
+
+TEST_CASE("HttpStream_ProxyContentRange", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The size comes from the initial HEAD request, so the requested range is always 0-9.
+    const std::string content = "0123456789";
+
+    // The server uses the header from another thread, so it must be set before it starts.
+    auto startProxy = [&](const std::string& contentRange)
+        {
+            return std::make_unique<LoopbackHttpServer>([=](const LoopbackHttpServer::Request& request)
+                {
+                    std::string contentLength = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+                    if (!HasHeader(request, "Range: bytes="))
+                    {
+                        return "HTTP/1.1 200 OK\r\n" + contentLength;
+                    }
+
+                    return "HTTP/1.1 206 Partial Content\r\n" + contentRange + contentLength + content;
+                });
+        };
+
+    std::string buffer(content.size(), '\0');
+    ULONG read = 0;
+
+    SECTION("Valid")
+    {
+        std::string contentRange = GENERATE(
+            "Content-Range: bytes 0-9/10\r\n"s,
+            "Content-Range: bytes 0-9/*\r\n"s);
+        CAPTURE(contentRange);
+
+        auto proxy = startProxy(contentRange);
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(read == content.size());
+        REQUIRE(buffer == content);
+    }
+
+    SECTION("Invalid")
+    {
+        std::string contentRange = GENERATE(
+            // Missing
+            ""s,
+            // Malformed
+            "Content-Range: bytes\r\n"s,
+            "Content-Range: bytes 0-9\r\n"s,
+            "Content-Range: bytes 0-9/\r\n"s,
+            "Content-Range: bytes 0-9/10x\r\n"s,
+            "Content-Range: bytes -9/10\r\n"s,
+            "Content-Range: bytes 9-0/10\r\n"s,
+            "Content-Range: bytes */10\r\n"s,
+            "Content-Range: items 0-9/10\r\n"s,
+            "Content-Range: bytes 0-99999999999999999999/10\r\n"s,
+            // Past the end of the file
+            "Content-Range: bytes 0-9/5\r\n"s,
+            // Different offset than requested
+            "Content-Range: bytes 10-19/20\r\n"s,
+            // Only part of what was requested
+            "Content-Range: bytes 0-4/10\r\n"s,
+            "Content-Range: bytes 0-4/*\r\n"s,
+            // More than what was requested
+            "Content-Range: bytes 0-19/20\r\n"s);
+        CAPTURE(contentRange);
+
+        auto proxy = startProxy(contentRange);
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+
+    SECTION("Different size than before")
+    {
+        auto proxy = startProxy("Content-Range: bytes 0-9/20\r\n");
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
+    }
+}
+
+// Checks that HTTPS requests are sent to the proxy, without needing a certificate that is trusted by the machine.
+// HttpStream_ProxyHttpsTunnel covers requests that go all the way through the tunnel.
+TEST_CASE("HttpStream_ProxyHttpsConnect", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    LoopbackHttpServer proxy([](const LoopbackHttpServer::Request&)
+        {
+            return "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"s;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    const std::string url = "https://winget-proxy-test.invalid/source2.msix";
+
+    SECTION("Headers")
+    {
+        REQUIRE_THROWS(GetHeaders(url));
+    }
+
+    SECTION("Stream")
+    {
+        REQUIRE_THROWS(GetReadOnlyStreamFromURI(url));
+    }
+
+    // Only a CONNECT request has just the host and port as its target
+    auto requests = proxy.Requests();
+    REQUIRE(!requests.empty());
+    for (const auto& request : requests)
+    {
+        REQUIRE(request.Path == "winget-proxy-test.invalid:443");
+    }
+}
+
+// Hidden by default because the tunnel needs direct access to the internet.
+TEST_CASE("HttpStream_ProxyHttpsTunnel", "[.ExternalNetwork]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // WinINet can keep connections open for reuse, so the tunnels must be told to stop before destroying the proxy.
+    std::atomic<bool> stopTunnels = false;
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            RunTunnel(request, "cdn.winget.microsoft.com", stopTunnels);
+            return ""s;
+        });
+    auto stopOnExit = wil::scope_exit([&] { stopTunnels = true; });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    auto requireOnlyTunnels = [&]()
+        {
+            auto requests = proxy.Requests();
+            REQUIRE(!requests.empty());
+            for (const auto& request : requests)
+            {
+                REQUIRE(request.Path == "cdn.winget.microsoft.com:443");
+            }
+        };
+
+    const std::string url = "https://cdn.winget.microsoft.com/cache/source2.msix";
+
+    SECTION("Headers")
+    {
+        REQUIRE(!GetHeaders(url).empty());
+        requireOnlyTunnels();
+    }
+
+    SECTION("Range")
+    {
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        // An MSIX is a ZIP file, which starts with this signature
+        std::string buffer(4, '\0');
+        ULONG read = 0;
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(read == buffer.size());
+        REQUIRE(buffer == "PK\x03\x04");
+        requireOnlyTunnels();
+    }
 }
 
 TEST_CASE("CacheControl", "[Downloader]")

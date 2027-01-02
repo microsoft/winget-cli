@@ -13,6 +13,7 @@
 #include "Public/winget/NetworkSettings.h"
 #include "Public/winget/Filesystem.h"
 #include "DODownloader.h"
+#include "HttpStream/HttpFilter.h"
 #include "HttpStream/HttpRandomAccessStream.h"
 #include "Public/winget/ThreadGlobals.h"
 
@@ -22,7 +23,6 @@ using namespace AppInstaller::Filesystem;
 using namespace AppInstaller::Utility::HttpStream;
 using namespace winrt::Windows::Web::Http;
 using namespace winrt::Windows::Web::Http::Headers;
-using namespace winrt::Windows::Web::Http::Filters;
 
 namespace AppInstaller::Utility
 {
@@ -463,13 +463,9 @@ namespace AppInstaller::Utility
 
     std::map<std::string, std::string> GetHeaders(std::string_view url)
     {
-        // TODO: Use proxy info. HttpClient does not support using a custom proxy, only using the system-wide one.
         AICLI_LOG(Core, Verbose, << "Retrieving headers from url: " << url);
 
-        HttpBaseProtocolFilter filter;
-        filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::MostRecent);
-
-        HttpClient client(filter);
+        HttpClient client(CreateHttpFilter());
         client.DefaultRequestHeaders().Connection().Clear();
         client.DefaultRequestHeaders().Append(L"Connection", L"close");
         client.DefaultRequestHeaders().UserAgent().ParseAdd(Utility::ConvertToUTF16(Runtime::GetDefaultUserAgent().get()));

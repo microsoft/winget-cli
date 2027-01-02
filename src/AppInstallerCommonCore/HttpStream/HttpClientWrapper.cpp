@@ -4,6 +4,9 @@
 #include "pch.h"
 #include "Public/AppInstallerStrings.h"
 #include "HttpClientWrapper.h"
+#include "HttpFilter.h"
+#include "HttpLocalCache.h"
+#include "Public/AppInstallerErrors.h"
 #include "Public/AppInstallerRuntime.h"
 #include "Public/AppInstallerDownloader.h"
 
@@ -13,7 +16,6 @@ using namespace winrt::Windows::Storage;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::Web::Http;
 using namespace winrt::Windows::Web::Http::Headers;
-using namespace winrt::Windows::Web::Http::Filters;
 
 // Note: this class is used by the HttpRandomAccessStream which is passed to the AppxPackaging COM API
 // All exceptions thrown across dll boundaries should be WinRT exception not custom exceptions.
@@ -22,15 +24,17 @@ namespace AppInstaller::Utility::HttpStream
 {
     std::shared_ptr<HttpClientWrapper> HttpClientWrapper::Create(const Uri& uri)
     {
-        // TODO: Use proxy info. HttpClient does not support using a custom proxy, only using the system-wide one.
         std::shared_ptr<HttpClientWrapper> instance = std::make_shared<HttpClientWrapper>();
 
-        // Use an HTTP filter to disable the default caching behavior and use the Most Recent caching behavior instead
-        // so we don't use a stale cached resource. Note: this wrapper object is used in the custom HTTP stream implementation
+        // Use an HTTP filter that avoids stale cached resources and uses the configured proxy, if any.
+        // Note: this wrapper object is used in the custom HTTP stream implementation
         // so this affects the parsing of HTTP-based packages/bundles.
-        HttpBaseProtocolFilter filter;
-        filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::MostRecent);
-        instance->m_httpClient = HttpClient(filter);
+        HttpFilterOptions filterOptions;
+        filterOptions.RequireIdentityEncoding = true;
+        // If the server does not support ranges, the stream only works if the entire file fits in the cache.
+        filterOptions.MaxFullResponseSize = static_cast<uint64_t>(HttpLocalCache::PAGE_SIZE) * HttpLocalCache::MAX_PAGES;
+
+        instance->m_httpClient = HttpClient(CreateHttpFilter(filterOptions));
         instance->m_requestUri = uri;
 
         instance->m_httpClient.DefaultRequestHeaders().Connection().Clear();
@@ -159,16 +163,33 @@ namespace AppInstaller::Utility::HttpStream
             m_lastModifiedHeader = contentHeaders.Lookup(L"Last-Modified");
         }
 
-        // If we don't know the size, parse it from the Content-Range field.
-        if (m_sizeInBytes == 0 && contentHeaders.HasKey(L"Content-Range"))
+        const bool isSizeKnown = m_sizeInBytes != 0;
+
+        if (contentHeaders.HasKey(L"Content-Range"))
         {
             // format: a-b/x where x is either a number or *
             std::wstring contentRange(contentHeaders.Lookup(L"Content-Range"));
             std::wstring length = contentRange.substr(contentRange.find(L"/") + 1);
-            m_sizeInBytes = (length == L"*") ? 0 : std::stoll(length);
+
+            if (!isSizeKnown)
+            {
+                // If we don't know the size, parse it from the Content-Range field.
+                m_sizeInBytes = (length == L"*") ? 0 : std::stoll(length);
+            }
+            else if (!length.empty() && length.find_first_not_of(L"0123456789") == std::wstring::npos)
+            {
+                // The range is from a different file than the one that the size is for.
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, length != std::to_wstring(m_sizeInBytes));
+            }
         }
 
-        co_return co_await response.Content().ReadAsBufferAsync();
+        IBuffer content = co_await response.Content().ReadAsBufferAsync();
+
+        // If the range was ignored, the content must be the entire file.
+        THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH,
+            isSizeKnown && response.StatusCode() == HttpStatusCode::Ok && content.Length() != m_sizeInBytes);
+
+        co_return content;
     }
 
 #ifdef WINGET_DISABLE_FOR_FUZZING

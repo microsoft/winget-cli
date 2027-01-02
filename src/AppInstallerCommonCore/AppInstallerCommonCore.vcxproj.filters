@@ -54,6 +54,9 @@
     <ClInclude Include="HttpStream\HttpClientWrapper.h">
       <Filter>HttpStream</Filter>
     </ClInclude>
+    <ClInclude Include="HttpStream\HttpFilter.h">
+      <Filter>HttpStream</Filter>
+    </ClInclude>
     <ClInclude Include="HttpStream\HttpLocalCache.h">
       <Filter>HttpStream</Filter>
     </ClInclude>
@@ -240,6 +243,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="HttpStream\HttpClientWrapper.cpp">
+      <Filter>HttpStream</Filter>
+    </ClCompile>
+    <ClCompile Include="HttpStream\HttpFilter.cpp">
       <Filter>HttpStream</Filter>
     </ClCompile>
     <ClCompile Include="HttpStream\HttpLocalCache.cpp">

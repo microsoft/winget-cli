@@ -331,6 +331,7 @@
     <ClInclude Include="Public\winget\Debugging.h" />
     <ClInclude Include="Public\winget\DependenciesGraph.h" />
     <ClInclude Include="HttpStream\HttpClientWrapper.h" />
+    <ClInclude Include="HttpStream\HttpFilter.h" />
     <ClInclude Include="HttpStream\HttpLocalCache.h" />
     <ClInclude Include="HttpStream\HttpRandomAccessStream.h" />
     <ClInclude Include="pch.h" />
@@ -405,6 +406,7 @@
       <ExcludedFromBuild Condition="'$(Configuration)'=='Fuzzing'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="HttpStream\HttpClientWrapper.cpp" />
+    <ClCompile Include="HttpStream\HttpFilter.cpp" />
     <ClCompile Include="HttpStream\HttpLocalCache.cpp" />
     <ClCompile Include="HttpStream\HttpRandomAccessStream.cpp" />
     <ClCompile Include="Locale.cpp" />
