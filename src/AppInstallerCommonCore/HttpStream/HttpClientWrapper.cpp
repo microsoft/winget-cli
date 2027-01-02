@@ -5,6 +5,7 @@
 #include "Public/AppInstallerStrings.h"
 #include "HttpClientWrapper.h"
 #include "HttpFilter.h"
+#include "HttpLocalCache.h"
 #include "Public/AppInstallerRuntime.h"
 #include "Public/AppInstallerDownloader.h"
 
@@ -27,7 +28,12 @@ namespace AppInstaller::Utility::HttpStream
         // Use an HTTP filter that avoids stale cached resources and uses the configured proxy, if any.
         // Note: this wrapper object is used in the custom HTTP stream implementation
         // so this affects the parsing of HTTP-based packages/bundles.
-        instance->m_httpClient = HttpClient(CreateHttpFilter());
+        HttpFilterOptions filterOptions;
+        filterOptions.RequireIdentityEncoding = true;
+        // If the server does not support ranges, the stream only works if the entire file fits in the cache.
+        filterOptions.MaxFullResponseSize = static_cast<uint64_t>(HttpLocalCache::PAGE_SIZE) * HttpLocalCache::MAX_PAGES;
+
+        instance->m_httpClient = HttpClient(CreateHttpFilter(filterOptions));
         instance->m_requestUri = uri;
 
         instance->m_httpClient.DefaultRequestHeaders().Connection().Clear();

@@ -85,8 +85,43 @@ namespace AppInstaller::Utility::HttpStream
             }
         }
 
-        // Stops reading once the body is larger than the expected size, if there is one, so that it does not use excessive memory.
-        IBuffer ReadResponseBody(HINTERNET request, const std::optional<uint64_t>& expectedSize)
+        // Servers are allowed to ignore the Accept-Encoding of a request, so check what was actually sent.
+        bool HasIdentityEncoding(const HttpResponseMessage& response)
+        {
+            auto headers = response.Content().Headers();
+            if (!headers.HasKey(L"Content-Encoding"))
+            {
+                return true;
+            }
+
+            std::wstring encoding{ headers.Lookup(L"Content-Encoding") };
+            Utility::Trim(encoding);
+            return encoding.empty() || Utility::ToLower(encoding) == L"identity"sv;
+        }
+
+        // Gets the value of the Content-Length header, if it is present.
+        std::optional<uint64_t> GetContentLength(HINTERNET request)
+        {
+            ULONGLONG contentLength = 0;
+            DWORD contentLengthSize = sizeof(contentLength);
+            if (!HttpQueryInfoW(
+                request, HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &contentLength, &contentLengthSize, nullptr))
+            {
+                return std::nullopt;
+            }
+
+            return contentLength;
+        }
+
+        // The most that can be read from a response, and the error to use if there is more.
+        struct SizeLimit
+        {
+            uint64_t Size = 0;
+            HRESULT Error = E_UNEXPECTED;
+        };
+
+        // Stops reading once the body is larger than the limit, if there is one, so that it does not use excessive memory.
+        IBuffer ReadResponseBody(HINTERNET request, const std::optional<SizeLimit>& limit)
         {
             DataWriter writer;
             std::vector<uint8_t> chunk(64 * 1024);
@@ -97,7 +132,10 @@ namespace AppInstaller::Utility::HttpStream
             {
                 THROW_IF_WIN32_BOOL_FALSE(InternetReadFile(request, chunk.data(), static_cast<DWORD>(chunk.size()), &bytesRead));
                 totalRead += bytesRead;
-                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, expectedSize && totalRead > expectedSize.value());
+                if (limit)
+                {
+                    THROW_HR_IF(limit->Error, totalRead > limit->Size);
+                }
                 writer.WriteBytes({ chunk.data(), chunk.data() + bytesRead });
             } while (bytesRead != 0);
 
@@ -201,8 +239,8 @@ namespace AppInstaller::Utility::HttpStream
         // Only supports reading the entire body into a buffer, and only once.
         struct ProxyHttpContent : public winrt::implements<ProxyHttpContent, IHttpContent, IClosable>
         {
-            ProxyHttpContent(const IHttpFilter& filter, wil::unique_hinternet&& connection, wil::unique_hinternet&& request, std::optional<uint64_t> rangeSize) :
-                m_filter(filter), m_connection(std::move(connection)), m_request(std::move(request)), m_rangeSize(rangeSize) {}
+            ProxyHttpContent(const IHttpFilter& filter, wil::unique_hinternet&& connection, wil::unique_hinternet&& request, std::optional<uint64_t> rangeSize, std::optional<SizeLimit> limit) :
+                m_filter(filter), m_connection(std::move(connection)), m_request(std::move(request)), m_rangeSize(rangeSize), m_limit(limit) {}
 
             HttpContentHeaderCollection Headers() const { return m_headers; }
 
@@ -213,7 +251,7 @@ namespace AppInstaller::Utility::HttpStream
                 // The WinINet calls are synchronous
                 co_await winrt::resume_background();
 
-                IBuffer body = ReadResponseBody(strong_this->m_request.get(), strong_this->m_rangeSize);
+                IBuffer body = ReadResponseBody(strong_this->m_request.get(), strong_this->m_limit);
                 strong_this->ValidateSize(body.Length());
                 co_return body;
             }
@@ -236,13 +274,8 @@ namespace AppInstaller::Utility::HttpStream
             // A connection that is closed early can look like the end of the body, so check that all of it arrived.
             void ValidateSize(uint64_t size) const
             {
-                ULONGLONG contentLength = 0;
-                DWORD contentLengthSize = sizeof(contentLength);
-                if (HttpQueryInfoW(
-                    m_request.get(), HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER64, &contentLength, &contentLengthSize, nullptr))
-                {
-                    THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, size != contentLength);
-                }
+                std::optional<uint64_t> contentLength = GetContentLength(m_request.get());
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, contentLength && size != contentLength.value());
 
                 // Content-Length is optional, but the size of a partial response is always known.
                 THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, m_rangeSize && size != m_rangeSize.value());
@@ -253,6 +286,7 @@ namespace AppInstaller::Utility::HttpStream
             wil::unique_hinternet m_connection;
             wil::unique_hinternet m_request;
             std::optional<uint64_t> m_rangeSize;
+            std::optional<SizeLimit> m_limit;
             HttpContentHeaderCollection m_headers;
         };
 
@@ -260,7 +294,7 @@ namespace AppInstaller::Utility::HttpStream
         // Only supports what is needed to read from a server; requests cannot have content.
         struct ProxyHttpFilter : public winrt::implements<ProxyHttpFilter, IHttpFilter, IClosable>
         {
-            ProxyHttpFilter(const std::string& proxyUri)
+            ProxyHttpFilter(const std::string& proxyUri, const HttpFilterOptions& options) : m_options(options)
             {
                 AICLI_LOG(Core, Info, << "Using proxy " << Settings::GetProxyUriForLog(proxyUri));
 
@@ -347,31 +381,46 @@ namespace AppInstaller::Utility::HttpStream
                     httpRequest.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &statusSize, nullptr));
 
                 std::optional<uint64_t> rangeSize;
+                std::optional<SizeLimit> limit;
                 if (requestedRange && status == HTTP_STATUS_PARTIAL_CONTENT)
                 {
                     rangeSize = ValidateContentRange(httpRequest.get(), requestedRange.value());
+                    limit = SizeLimit{ rangeSize.value(), APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH };
+                }
+                else if (requestedRange && status == HTTP_STATUS_OK && m_options.MaxFullResponseSize)
+                {
+                    // The server ignored the range and is sending the entire file
+                    limit = SizeLimit{ m_options.MaxFullResponseSize.value(), HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED) };
+                    std::optional<uint64_t> contentLength = GetContentLength(httpRequest.get());
+                    THROW_HR_IF(limit->Error, contentLength && contentLength.value() > limit->Size);
                 }
 
                 HttpResponseMessage response{ static_cast<HttpStatusCode>(status) };
                 response.RequestMessage(request);
                 // The caller may reject the response based on the status and headers, so leave reading the body to it.
                 HINTERNET requestHandle = httpRequest.get();
-                response.Content(winrt::make<ProxyHttpContent>(*this, std::move(connection), std::move(httpRequest), rangeSize));
+                response.Content(winrt::make<ProxyHttpContent>(*this, std::move(connection), std::move(httpRequest), rangeSize, limit));
                 CopyResponseHeaders(requestHandle, response);
+
+                if (m_options.RequireIdentityEncoding && (status == HTTP_STATUS_OK || status == HTTP_STATUS_PARTIAL_CONTENT))
+                {
+                    THROW_HR_IF(WININET_E_DECODING_FAILED, !HasIdentityEncoding(response));
+                }
 
                 return response;
             }
 
+            HttpFilterOptions m_options;
             wil::unique_hinternet m_session;
         };
     }
 
-    IHttpFilter CreateHttpFilter()
+    IHttpFilter CreateHttpFilter(const HttpFilterOptions& options)
     {
         const auto& proxyUri = Settings::Network().GetProxyUri();
         if (proxyUri)
         {
-            return winrt::make<ProxyHttpFilter>(proxyUri.value());
+            return winrt::make<ProxyHttpFilter>(proxyUri.value(), options);
         }
 
         // Disable the default caching behavior and use the Most Recent caching behavior instead
