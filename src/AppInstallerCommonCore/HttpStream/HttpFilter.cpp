@@ -109,10 +109,10 @@ namespace AppInstaller::Utility::HttpStream
                 return std::nullopt;
             }
 
-            // format: bytes a-b/x
+            // format: bytes a-b/x, where the unit is case-insensitive
             unsigned long long first = 0;
             unsigned long long last = 0;
-            if (swscanf_s(value, L"bytes %llu-%llu/", &first, &last) != 2 || last < first)
+            if (swscanf_s(Utility::ToLower(value).c_str(), L"bytes %llu-%llu/", &first, &last) != 2 || last < first)
             {
                 return std::nullopt;
             }
@@ -255,6 +255,11 @@ namespace AppInstaller::Utility::HttpStream
                     THROW_IF_WIN32_BOOL_FALSE(HttpAddRequestHeadersW(
                         httpRequest.get(), headerLine.c_str(), static_cast<DWORD>(headerLine.size()), HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE));
                 }
+
+                // The body is not decoded, and ranges must be offsets into the actual file.
+                constexpr std::wstring_view acceptEncoding = L"Accept-Encoding: identity\r\n"sv;
+                THROW_IF_WIN32_BOOL_FALSE(HttpAddRequestHeadersW(
+                    httpRequest.get(), acceptEncoding.data(), static_cast<DWORD>(acceptEncoding.size()), HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE));
 
                 THROW_LAST_ERROR_IF_MSG(!HttpSendRequestW(httpRequest.get(), nullptr, 0, nullptr, 0), "HttpSendRequest() failed.");
 

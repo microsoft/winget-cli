@@ -1097,6 +1097,12 @@ TEST_CASE("HttpStream_UsesConfiguredProxy", "[HttpStream]")
     REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
     REQUIRE(read == content.size());
     REQUIRE(buffer == content);
+
+    // Any other encoding would change the size and offsets
+    for (const auto& request : proxy.Requests())
+    {
+        REQUIRE(HasHeader(request, "Accept-Encoding: identity\r\n"));
+    }
 }
 
 TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
@@ -1116,7 +1122,8 @@ TEST_CASE("HttpStream_ProxyTruncatedResponse", "[HttpStream]")
             }
 
             // Close the connection after sending only half of the content
-            return "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\n" + contentLength + "Connection: close\r\n\r\n01234";
+            // The range unit is case-insensitive.
+            return "HTTP/1.1 206 Partial Content\r\nContent-Range: Bytes 0-9/10\r\n" + contentLength + "Connection: close\r\n\r\n01234";
         });
     Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
 
@@ -1174,7 +1181,8 @@ TEST_CASE("HttpStream_ProxyChecksHeadersBeforeBody", "[HttpStream]")
     }
 }
 
-TEST_CASE("HttpStream_ProxyHttpsTunnel", "[HttpStream]")
+// Hidden by default because the tunnel needs direct access to the internet.
+TEST_CASE("HttpStream_ProxyHttpsTunnel", "[.ExternalNetwork]")
 {
     auto originalProxy = Settings::Network().GetProxyUri();
     auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
