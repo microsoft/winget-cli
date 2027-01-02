@@ -1244,6 +1244,27 @@ TEST_CASE("HttpStream_ProxyRangeNotSupported", "[HttpStream]")
         REQUIRE(proxy.Requests().size() == 2);
     }
 
+    SECTION("Different size than before")
+    {
+        // Without a Content-Length, only the initial HEAD request indicates how much to expect
+        const std::string content = GENERATE("01234"s, "0123456789abcde"s);
+        CAPTURE(content);
+
+        LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+            {
+                return HasHeader(request, "Range: bytes=") ?
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + content :
+                    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"s;
+            });
+        Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI(url);
+
+        std::string buffer(10, '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
+    }
+
     SECTION("Content-Length is too large")
     {
         LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
@@ -1296,11 +1317,27 @@ TEST_CASE("HttpStream_ProxyContentEncoding", "[HttpStream]")
 
     const std::string url = "http://winget-proxy-test.invalid/source2.msix";
     const std::string content = "0123456789";
+    const std::string partialContent = "206 Partial Content\r\nContent-Range: bytes 0-9/10";
+    const std::string identity = "Content-Encoding: Identity\r\n";
+    const std::string gzip = "Content-Encoding: gzip\r\n";
+
+    // The server uses the values from another thread, so they must be set before it starts.
     std::string headEncoding;
     std::string rangeEncoding;
-    std::string rangeStatus = "206 Partial Content\r\nContent-Range: bytes 0-9/10";
+    std::string rangeStatus;
+    HRESULT expectedOpenResult = S_OK;
+    HRESULT expectedReadResult = S_OK;
+    std::tie(headEncoding, rangeStatus, rangeEncoding, expectedOpenResult, expectedReadResult) =
+        GENERATE_COPY(table<std::string, std::string, std::string, HRESULT, HRESULT>({
+            { "", partialContent, "", S_OK, S_OK },
+            { identity, partialContent, identity, S_OK, S_OK },
+            { gzip, partialContent, "", WININET_E_DECODING_FAILED, S_OK },
+            { "", partialContent, gzip, S_OK, WININET_E_DECODING_FAILED },
+            { "", "200 OK", gzip, S_OK, WININET_E_DECODING_FAILED },
+        }));
+    CAPTURE(headEncoding, rangeStatus, rangeEncoding);
 
-    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+    LoopbackHttpServer proxy([=](const LoopbackHttpServer::Request& request)
         {
             std::string commonHeaders = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
             if (!HasHeader(request, "Range: bytes="))
@@ -1312,42 +1349,23 @@ TEST_CASE("HttpStream_ProxyContentEncoding", "[HttpStream]")
         });
     Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
 
-    std::string buffer(content.size(), '\0');
-    ULONG read = 0;
+    // The encoding of the content does not affect the other headers
+    REQUIRE_NOTHROW(GetHeaders(url));
 
-    SECTION("Identity")
+    REQUIRE(GetOpenStreamResult(url) == expectedOpenResult);
+
+    if (SUCCEEDED(expectedOpenResult))
     {
-        headEncoding = rangeEncoding = "Content-Encoding: Identity\r\n";
-
         auto stream = GetReadOnlyStreamFromURI(url);
-        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
-        REQUIRE(buffer == content);
-    }
 
-    SECTION("Encoded size")
-    {
-        headEncoding = "Content-Encoding: gzip\r\n";
-        REQUIRE(GetOpenStreamResult(url) == WININET_E_DECODING_FAILED);
+        std::string buffer(content.size(), '\0');
+        ULONG read = 0;
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == expectedReadResult);
 
-        // Encoding the content does not affect the other headers
-        REQUIRE_NOTHROW(GetHeaders(url));
-    }
-
-    SECTION("Encoded range")
-    {
-        rangeEncoding = "Content-Encoding: gzip\r\n";
-
-        auto stream = GetReadOnlyStreamFromURI(url);
-        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == WININET_E_DECODING_FAILED);
-    }
-
-    SECTION("Encoded full response")
-    {
-        rangeStatus = "200 OK";
-        rangeEncoding = "Content-Encoding: gzip\r\n";
-
-        auto stream = GetReadOnlyStreamFromURI(url);
-        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == WININET_E_DECODING_FAILED);
+        if (SUCCEEDED(expectedReadResult))
+        {
+            REQUIRE(buffer == content);
+        }
     }
 }
 
@@ -1405,28 +1423,34 @@ TEST_CASE("HttpStream_ProxyContentRange", "[HttpStream]")
 
     // The size comes from the initial HEAD request, so the requested range is always 0-9.
     const std::string content = "0123456789";
-    std::string contentRange;
-    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
-        {
-            std::string contentLength = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
-            if (!HasHeader(request, "Range: bytes="))
-            {
-                return "HTTP/1.1 200 OK\r\n" + contentLength;
-            }
 
-            return "HTTP/1.1 206 Partial Content\r\n" + contentRange + contentLength + content;
-        });
-    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+    // The server uses the header from another thread, so it must be set before it starts.
+    auto startProxy = [&](const std::string& contentRange)
+        {
+            return std::make_unique<LoopbackHttpServer>([=](const LoopbackHttpServer::Request& request)
+                {
+                    std::string contentLength = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+                    if (!HasHeader(request, "Range: bytes="))
+                    {
+                        return "HTTP/1.1 200 OK\r\n" + contentLength;
+                    }
+
+                    return "HTTP/1.1 206 Partial Content\r\n" + contentRange + contentLength + content;
+                });
+        };
 
     std::string buffer(content.size(), '\0');
     ULONG read = 0;
 
     SECTION("Valid")
     {
-        contentRange = GENERATE(
+        std::string contentRange = GENERATE(
             "Content-Range: bytes 0-9/10\r\n"s,
             "Content-Range: bytes 0-9/*\r\n"s);
         CAPTURE(contentRange);
+
+        auto proxy = startProxy(contentRange);
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
 
         auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
         REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
@@ -1436,7 +1460,7 @@ TEST_CASE("HttpStream_ProxyContentRange", "[HttpStream]")
 
     SECTION("Invalid")
     {
-        contentRange = GENERATE(
+        std::string contentRange = GENERATE(
             // Missing
             ""s,
             // Malformed
@@ -1460,8 +1484,20 @@ TEST_CASE("HttpStream_ProxyContentRange", "[HttpStream]")
             "Content-Range: bytes 0-19/20\r\n"s);
         CAPTURE(contentRange);
 
+        auto proxy = startProxy(contentRange);
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
+
         auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
         REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+
+    SECTION("Different size than before")
+    {
+        auto proxy = startProxy("Content-Range: bytes 0-9/20\r\n");
+        Settings::Network().SetProxyUri(proxy->Url("127.0.0.1", ""));
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH);
     }
 }
 

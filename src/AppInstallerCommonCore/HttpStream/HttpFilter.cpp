@@ -336,9 +336,11 @@ namespace AppInstaller::Utility::HttpStream
                 components.dwExtraInfoLength = 1;
                 THROW_IF_WIN32_BOOL_FALSE(InternetCrackUrlW(url.c_str(), static_cast<DWORD>(url.size()), 0, &components));
 
-                std::wstring host{ components.lpszHostName, components.dwHostNameLength };
-                std::wstring path{ components.lpszUrlPath, components.dwUrlPathLength };
-                path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+                // The pointers can be null for components that are not in the URL.
+                auto getComponent = [](const wchar_t* value, DWORD length) { return value ? std::wstring{ value, length } : std::wstring{}; };
+                std::wstring host = getComponent(components.lpszHostName, components.dwHostNameLength);
+                std::wstring path = getComponent(components.lpszUrlPath, components.dwUrlPathLength) +
+                    getComponent(components.lpszExtraInfo, components.dwExtraInfoLength);
                 path = path.substr(0, path.find(L'#'));
 
                 wil::unique_hinternet connection{ InternetConnectW(
@@ -356,9 +358,10 @@ namespace AppInstaller::Utility::HttpStream
                 for (const auto& header : request.Headers())
                 {
                     std::wstring name{ header.Key() };
+                    std::wstring lowerName = Utility::ToLower(name);
 
                     // WinINet manages the connection
-                    if (Utility::ToLower(name) == L"connection"sv)
+                    if (lowerName == L"connection")
                     {
                         continue;
                     }

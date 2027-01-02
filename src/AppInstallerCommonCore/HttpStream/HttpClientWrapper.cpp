@@ -6,6 +6,7 @@
 #include "HttpClientWrapper.h"
 #include "HttpFilter.h"
 #include "HttpLocalCache.h"
+#include "Public/AppInstallerErrors.h"
 #include "Public/AppInstallerRuntime.h"
 #include "Public/AppInstallerDownloader.h"
 
@@ -162,16 +163,33 @@ namespace AppInstaller::Utility::HttpStream
             m_lastModifiedHeader = contentHeaders.Lookup(L"Last-Modified");
         }
 
-        // If we don't know the size, parse it from the Content-Range field.
-        if (m_sizeInBytes == 0 && contentHeaders.HasKey(L"Content-Range"))
+        const bool isSizeKnown = m_sizeInBytes != 0;
+
+        if (contentHeaders.HasKey(L"Content-Range"))
         {
             // format: a-b/x where x is either a number or *
             std::wstring contentRange(contentHeaders.Lookup(L"Content-Range"));
             std::wstring length = contentRange.substr(contentRange.find(L"/") + 1);
-            m_sizeInBytes = (length == L"*") ? 0 : std::stoll(length);
+
+            if (!isSizeKnown)
+            {
+                // If we don't know the size, parse it from the Content-Range field.
+                m_sizeInBytes = (length == L"*") ? 0 : std::stoll(length);
+            }
+            else if (!length.empty() && length.find_first_not_of(L"0123456789") == std::wstring::npos)
+            {
+                // The range is from a different file than the one that the size is for.
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, length != std::to_wstring(m_sizeInBytes));
+            }
         }
 
-        co_return co_await response.Content().ReadAsBufferAsync();
+        IBuffer content = co_await response.Content().ReadAsBufferAsync();
+
+        // If the range was ignored, the content must be the entire file.
+        THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH,
+            isSizeKnown && response.StatusCode() == HttpStatusCode::Ok && content.Length() != m_sizeInBytes);
+
+        co_return content;
     }
 
 #ifdef WINGET_DISABLE_FOR_FUZZING
