@@ -3,6 +3,7 @@
 #include "pch.h"
 #include <wininet.h>
 #include <wil/resource.h>
+#include <charconv>
 #include "HttpFilter.h"
 #include "Public/AppInstallerErrors.h"
 #include "Public/AppInstallerLogging.h"
@@ -99,33 +100,105 @@ namespace AppInstaller::Utility::HttpStream
             return writer.DetachBuffer();
         }
 
-        // Gets the number of bytes that the Content-Range header says are in the body, if it is present and valid.
-        std::optional<uint64_t> GetContentRangeSize(HINTERNET request)
+        // Parses a string that only consists of digits.
+        std::optional<uint64_t> ParseNumber(std::string_view value)
         {
-            wchar_t value[128]{};
-            DWORD valueSize = sizeof(value);
-            if (!HttpQueryInfoW(request, HTTP_QUERY_CONTENT_RANGE, value, &valueSize, nullptr))
+            uint64_t result = 0;
+            auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), result);
+            if (error != std::errc{} || end != value.data() + value.size())
             {
                 return std::nullopt;
             }
 
-            // format: bytes a-b/x, where the unit is case-insensitive
-            unsigned long long first = 0;
-            unsigned long long last = 0;
-            if (swscanf_s(Utility::ToLower(value).c_str(), L"bytes %llu-%llu/", &first, &last) != 2 || last < first)
+            return result;
+        }
+
+        // An inclusive range of bytes.
+        struct ByteRange
+        {
+            uint64_t First = 0;
+            uint64_t Last = 0;
+        };
+
+        // Parses a range in the format: a-b
+        std::optional<ByteRange> ParseByteRange(std::string_view value)
+        {
+            size_t separator = value.find('-');
+            if (separator == std::string_view::npos)
             {
                 return std::nullopt;
             }
 
-            return last - first + 1;
+            auto first = ParseNumber(value.substr(0, separator));
+            auto last = ParseNumber(value.substr(separator + 1));
+            if (!first || !last || last.value() < first.value())
+            {
+                return std::nullopt;
+            }
+
+            return ByteRange{ first.value(), last.value() };
+        }
+
+        // Gets the range from the header of a request, if it has one.
+        std::optional<ByteRange> GetRequestedRange(const HttpRequestMessage& request)
+        {
+            if (!request.Headers().HasKey(L"Range"))
+            {
+                return std::nullopt;
+            }
+
+            constexpr std::string_view prefix = "bytes="sv;
+            std::string value = Utility::ConvertToUTF8(request.Headers().Lookup(L"Range"));
+
+            // Without knowing what was requested, the response could not be checked.
+            std::optional<ByteRange> result;
+            if (value.rfind(prefix, 0) == 0)
+            {
+                result = ParseByteRange(std::string_view{ value }.substr(prefix.size()));
+            }
+            THROW_HR_IF(E_NOTIMPL, !result);
+
+            return result;
+        }
+
+        // Gets the number of bytes that should be in the body of a partial response.
+        // Throws if the response is not for exactly the requested range, as the caller would use the wrong bytes.
+        // A server can only shorten a range that goes past the end of the file, which callers do not request.
+        uint64_t ValidateContentRange(HINTERNET request, const ByteRange& requested)
+        {
+            constexpr HRESULT rangeError = HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED);
+
+            wchar_t header[128]{};
+            DWORD headerSize = sizeof(header);
+            THROW_HR_IF(rangeError, !HttpQueryInfoW(request, HTTP_QUERY_CONTENT_RANGE, header, &headerSize, nullptr));
+
+            // format: bytes a-b/x where the unit is case-insensitive and x is either a number or *
+            constexpr std::string_view prefix = "bytes "sv;
+            std::string value = Utility::ToLower(Utility::ConvertToUTF8(header));
+            Utility::Trim(value);
+            size_t separator = value.find('/');
+            THROW_HR_IF(rangeError, value.rfind(prefix, 0) != 0 || separator == std::string::npos);
+
+            std::string_view view = value;
+            auto actual = ParseByteRange(view.substr(prefix.size(), separator - prefix.size()));
+            THROW_HR_IF(rangeError, !actual || actual->First != requested.First || actual->Last != requested.Last);
+
+            std::string_view total = view.substr(separator + 1);
+            if (total != "*"sv)
+            {
+                auto totalSize = ParseNumber(total);
+                THROW_HR_IF(rangeError, !totalSize || actual->Last >= totalSize.value());
+            }
+
+            return actual->Last - actual->First + 1;
         }
 
         // The content of a response, which is not read from the connection until it is requested.
         // Only supports reading the entire body into a buffer, and only once.
         struct ProxyHttpContent : public winrt::implements<ProxyHttpContent, IHttpContent, IClosable>
         {
-            ProxyHttpContent(const IHttpFilter& filter, wil::unique_hinternet&& connection, wil::unique_hinternet&& request) :
-                m_filter(filter), m_connection(std::move(connection)), m_request(std::move(request)) {}
+            ProxyHttpContent(const IHttpFilter& filter, wil::unique_hinternet&& connection, wil::unique_hinternet&& request, std::optional<uint64_t> rangeSize) :
+                m_filter(filter), m_connection(std::move(connection)), m_request(std::move(request)), m_rangeSize(rangeSize) {}
 
             HttpContentHeaderCollection Headers() const { return m_headers; }
 
@@ -167,15 +240,15 @@ namespace AppInstaller::Utility::HttpStream
                     THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, size != contentLength);
                 }
 
-                // Content-Length is optional, but a response with a single range always has Content-Range.
-                std::optional<uint64_t> rangeSize = GetContentRangeSize(m_request.get());
-                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, rangeSize && size != rangeSize.value());
+                // Content-Length is optional, but the size of a partial response is always known.
+                THROW_HR_IF(APPINSTALLER_CLI_ERROR_DOWNLOAD_SIZE_MISMATCH, m_rangeSize && size != m_rangeSize.value());
             }
 
             // Keeps the session open. The handles must be closed in the reverse order of this declaration.
             IHttpFilter m_filter;
             wil::unique_hinternet m_connection;
             wil::unique_hinternet m_request;
+            std::optional<uint64_t> m_rangeSize;
             HttpContentHeaderCollection m_headers;
         };
 
@@ -213,6 +286,7 @@ namespace AppInstaller::Utility::HttpStream
             HttpResponseMessage SendRequest(const HttpRequestMessage& request)
             {
                 THROW_HR_IF(E_NOTIMPL, static_cast<bool>(request.Content()));
+                std::optional<ByteRange> requestedRange = GetRequestedRange(request);
 
                 std::wstring url{ request.RequestUri().AbsoluteUri() };
 
@@ -268,11 +342,17 @@ namespace AppInstaller::Utility::HttpStream
                 THROW_IF_WIN32_BOOL_FALSE(HttpQueryInfoW(
                     httpRequest.get(), HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &statusSize, nullptr));
 
+                std::optional<uint64_t> rangeSize;
+                if (requestedRange && status == HTTP_STATUS_PARTIAL_CONTENT)
+                {
+                    rangeSize = ValidateContentRange(httpRequest.get(), requestedRange.value());
+                }
+
                 HttpResponseMessage response{ static_cast<HttpStatusCode>(status) };
                 response.RequestMessage(request);
                 // The caller may reject the response based on the status and headers, so leave reading the body to it.
                 HINTERNET requestHandle = httpRequest.get();
-                response.Content(winrt::make<ProxyHttpContent>(*this, std::move(connection), std::move(httpRequest)));
+                response.Content(winrt::make<ProxyHttpContent>(*this, std::move(connection), std::move(httpRequest), rangeSize));
                 CopyResponseHeaders(requestHandle, response);
 
                 return response;

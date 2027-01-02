@@ -1181,6 +1181,107 @@ TEST_CASE("HttpStream_ProxyChecksHeadersBeforeBody", "[HttpStream]")
     }
 }
 
+TEST_CASE("HttpStream_ProxyContentRange", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    // The size comes from the initial HEAD request, so the requested range is always 0-9.
+    const std::string content = "0123456789";
+    std::string contentRange;
+    LoopbackHttpServer proxy([&](const LoopbackHttpServer::Request& request)
+        {
+            std::string contentLength = "Content-Length: " + std::to_string(content.size()) + "\r\nConnection: close\r\n\r\n";
+            if (!HasHeader(request, "Range: bytes="))
+            {
+                return "HTTP/1.1 200 OK\r\n" + contentLength;
+            }
+
+            return "HTTP/1.1 206 Partial Content\r\n" + contentRange + contentLength + content;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    std::string buffer(content.size(), '\0');
+    ULONG read = 0;
+
+    SECTION("Valid")
+    {
+        contentRange = GENERATE(
+            "Content-Range: bytes 0-9/10\r\n"s,
+            "Content-Range: bytes 0-9/*\r\n"s);
+        CAPTURE(contentRange);
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(SUCCEEDED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)));
+        REQUIRE(read == content.size());
+        REQUIRE(buffer == content);
+    }
+
+    SECTION("Invalid")
+    {
+        contentRange = GENERATE(
+            // Missing
+            ""s,
+            // Malformed
+            "Content-Range: bytes\r\n"s,
+            "Content-Range: bytes 0-9\r\n"s,
+            "Content-Range: bytes 0-9/\r\n"s,
+            "Content-Range: bytes 0-9/10x\r\n"s,
+            "Content-Range: bytes -9/10\r\n"s,
+            "Content-Range: bytes 9-0/10\r\n"s,
+            "Content-Range: bytes */10\r\n"s,
+            "Content-Range: items 0-9/10\r\n"s,
+            "Content-Range: bytes 0-99999999999999999999/10\r\n"s,
+            // Past the end of the file
+            "Content-Range: bytes 0-9/5\r\n"s,
+            // Different offset than requested
+            "Content-Range: bytes 10-19/20\r\n"s,
+            // Only part of what was requested
+            "Content-Range: bytes 0-4/10\r\n"s,
+            "Content-Range: bytes 0-4/*\r\n"s,
+            // More than what was requested
+            "Content-Range: bytes 0-19/20\r\n"s);
+        CAPTURE(contentRange);
+
+        auto stream = GetReadOnlyStreamFromURI("http://winget-proxy-test.invalid/source2.msix");
+        REQUIRE(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read) == HRESULT_FROM_WIN32(ERROR_NO_RANGES_PROCESSED));
+    }
+}
+
+// Checks that HTTPS requests are sent to the proxy, without needing a certificate that is trusted by the machine.
+// HttpStream_ProxyHttpsTunnel covers requests that go all the way through the tunnel.
+TEST_CASE("HttpStream_ProxyHttpsConnect", "[HttpStream]")
+{
+    auto originalProxy = Settings::Network().GetProxyUri();
+    auto restoreProxy = wil::scope_exit([&] { Settings::Network().SetProxyUri(originalProxy); });
+
+    LoopbackHttpServer proxy([](const LoopbackHttpServer::Request&)
+        {
+            return "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"s;
+        });
+    Settings::Network().SetProxyUri(proxy.Url("127.0.0.1", ""));
+
+    const std::string url = "https://winget-proxy-test.invalid/source2.msix";
+
+    SECTION("Headers")
+    {
+        REQUIRE_THROWS(GetHeaders(url));
+    }
+
+    SECTION("Stream")
+    {
+        REQUIRE_THROWS(GetReadOnlyStreamFromURI(url));
+    }
+
+    // Only a CONNECT request has just the host and port as its target
+    auto requests = proxy.Requests();
+    REQUIRE(!requests.empty());
+    for (const auto& request : requests)
+    {
+        REQUIRE(request.Path == "winget-proxy-test.invalid:443");
+    }
+}
+
 // Hidden by default because the tunnel needs direct access to the internet.
 TEST_CASE("HttpStream_ProxyHttpsTunnel", "[.ExternalNetwork]")
 {
